@@ -23,6 +23,9 @@ frontend/.vite/
 *.sqlite3
 *.log
 
+# 压测临时库（脚本自带清理，防止中断后残留）
+.benchmark/
+
 # OS / Editors
 .DS_Store
 Thumbs.db

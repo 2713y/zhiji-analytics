@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 容器/CI 里 127.0.0.1 不应走代理，否则 TestClient 与本地健康检查会被代理劫持
+  NO_PROXY: 127.0.0.1,localhost
+  no_proxy: 127.0.0.1,localhost
+  ZHIJI_DATABASE_URL: sqlite+pysqlite:///./ci.db
+  ZHIJI_QR_SECRET: ci-qr-secret-0123456789abcdef0123456789
+  ZHIJI_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789
+  ZHIJI_ADMIN_RESET_TOKEN: ci-admin-token
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  backend:
+    name: 后端测试 + 迁移
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.29"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: 同步依赖（含 dev）
+        run: uv sync --frozen
+
+      - name: 单元测试
+        run: uv run --no-sync pytest -q
+
+      - name: Alembic 迁移可执行
+        run: |
+          rm -f migrate.db
+          ZHIJI_DATABASE_URL="sqlite+pysqlite:///./migrate.db" uv run --no-sync alembic upgrade head
+          uv run --no-sync python -c "import sqlalchemy as sa, os; e=sa.create_engine('sqlite+pysqlite:///./migrate.db'); print(sorted(sa.inspect(e).get_table_names()))"
+
+      - name: 压测脚本冒烟（1/4 线程，验证脚本可复现）
+        run: |
+          uv run --no-sync python backend/scripts/benchmark_concurrency.py \
+            --workers 1,4 --events 5 --out /tmp/BENCHMARK.smoke.md
+          head -n 20 /tmp/BENCHMARK.smoke.md
+
+  frontend:
+    name: 前端类型检查 + 构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查 + 构建（vue-tsc + vite build）
+        run: npm run build
+
+  docker:
+    name: 镜像构建
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: 构建低内存运行镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: zhiji-analytics:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

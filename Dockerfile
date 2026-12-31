@@ -1,0 +1,67 @@
+# syntax=docker/dockerfile:1.7
+
+# ---------- 前端构建 ----------
+FROM node:20-alpine AS frontend
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ---------- 运行时 ----------
+FROM python:3.12-slim AS runtime
+
+# 低内存相关的进程级旋钮：
+# - MALLOC_ARENA_MAX / MALLOC_TRIM_THRESHOLD_ 抑制 glibc 多 arena 造成的 RSS 虚高；
+# - 科学计算库默认按 CPU 核数开线程，容器里只留 1 个线程，避免线程栈与副本放大内存。
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    VIRTUAL_ENV=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    ZHIJI_FRONTEND_DIST=frontend/dist \
+    ZHIJI_HOST=0.0.0.0 \
+    ZHIJI_PORT=8000
+
+COPY --from=ghcr.io/astral-sh/uv:0.11.29 /uv /uvx /bin/
+
+WORKDIR /app
+
+# 先装依赖再拷源码，源码改动不会击穿依赖层缓存
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY backend ./backend
+COPY migrations ./migrations
+COPY alembic.ini ./
+RUN uv sync --frozen --no-dev
+
+COPY --from=frontend /build/dist ./frontend/dist
+COPY zhiji-data-v1 ./zhiji-data-v1
+
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else 1)"
+
+# 单 worker + 并发上限：容器内存上限内可控，SQLite 写锁也不需要多进程争抢
+CMD ["uvicorn", "backend.app.main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8000", \
+     "--workers", "1", \
+     "--limit-concurrency", "64", \
+     "--timeout-keep-alive", "30", \
+     "--no-server-header"]
