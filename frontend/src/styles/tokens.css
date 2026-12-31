@@ -1,0 +1,65 @@
+:root {
+  --ink: #2F2321;
+  --rust: #AA4F23;
+  --cream: #F8EBDC;
+  --yellow: #FFD875;
+  --purple: #6C627A;
+
+  --paper: #FFFCF8;
+  --white: #FFFFFF;
+  --muted: var(--purple);
+  --line: rgba(47, 35, 33, 0.18);
+  --line-strong: rgba(47, 35, 33, 0.42);
+  --soft-rust: rgba(170, 79, 35, 0.10);
+  --soft-yellow: rgba(254, 216, 117, 0.24);
+  --soft-purple: rgba(108, 98, 122, 0.10);
+
+  --shadow: 0 12px 32px rgba(47, 35, 33, 0.09);
+  --radius-lg: 18px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+
+  /* Element Plus 统一五色主题覆盖（严禁残留默认蓝色） */
+  --el-color-primary: #AA4F23;
+  --el-color-primary-light-3: #C0744F;
+  --el-color-primary-light-5: #D49A7D;
+  --el-color-primary-light-7: #E6C1AE;
+  --el-color-primary-light-8: #EED4C6;
+  --el-color-primary-light-9: #F8EBDC;
+  --el-color-primary-dark-2: #873E1B;
+
+  --el-color-warning: #FFD875;
+  --el-color-warning-light-9: rgba(254, 216, 117, 0.24);
+  --el-color-warning-dark-2: #AA4F23;
+
+  --el-color-danger: #AA4F23;
+  --el-color-danger-light-9: rgba(170, 79, 35, 0.10);
+  --el-color-danger-dark-2: #2F2321;
+
+  --el-color-info: #6C627A;
+  --el-color-info-light-9: rgba(108, 98, 122, 0.10);
+  --el-color-info-dark-2: #2F2321;
+
+  --el-color-success: #2F2321;
+  --el-color-success-light-9: #F8EBDC;
+
+  --el-text-color-primary: #2F2321;
+  --el-text-color-regular: #2F2321;
+  --el-text-color-secondary: #6C627A;
+  --el-text-color-placeholder: rgba(108, 98, 122, 0.65);
+
+  --el-bg-color: #FFFFFF;
+  --el-bg-color-page: #FFFCF8;
+  --el-bg-color-overlay: #FFFFFF;
+  --el-fill-color-light: #F8EBDC;
+  --el-fill-color-lighter: #FFFCF8;
+  --el-fill-color-blank: #FFFFFF;
+
+  --el-border-color: rgba(47, 35, 33, 0.18);
+  --el-border-color-light: rgba(47, 35, 33, 0.12);
+  --el-border-color-lighter: rgba(47, 35, 33, 0.08);
+  --el-border-color-hover: #AA4F23;
+
+  --el-border-radius-base: 8px;
+  --el-font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+}

@@ -1,0 +1,205 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  color: var(--ink);
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, rgba(47, 35, 33, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(47, 35, 33, 0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+a {
+  color: var(--rust);
+  text-decoration: none;
+}
+
+.zhiji-card {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+}
+
+.zhiji-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.zhiji-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.zhiji-card-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--purple);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 暖黄背景上文字必须使用深棕黑 --ink */
+.zhiji-badge-yellow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zhiji-badge-cream {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zhiji-badge-rust {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--rust);
+  color: var(--cream);
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zhiji-badge-purple {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--purple);
+  color: var(--cream);
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.zhiji-badge-ink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--cream);
+  border: 1px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Element Plus 细粒度组件对齐五色视觉 */
+.el-table {
+  --el-table-header-bg-color: var(--cream);
+  --el-table-header-text-color: var(--ink);
+  --el-table-text-color: var(--ink);
+  --el-table-row-hover-bg-color: rgba(254, 216, 117, 0.16);
+  --el-table-border-color: var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.el-table th.el-table__cell {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--rust);
+  --el-button-border-color: var(--rust);
+  --el-button-text-color: var(--paper);
+  --el-button-hover-bg-color: #8f411c;
+  --el-button-hover-border-color: #8f411c;
+  --el-button-active-bg-color: var(--ink);
+  --el-button-active-border-color: var(--ink);
+}
+
+.el-button--warning {
+  --el-button-bg-color: var(--yellow);
+  --el-button-border-color: var(--ink);
+  --el-button-text-color: var(--ink);
+  --el-button-hover-bg-color: #f6cb5f;
+  --el-button-hover-border-color: var(--ink);
+  --el-button-hover-text-color: var(--ink);
+}
+
+.el-tabs__item.is-active {
+  color: var(--rust);
+  font-weight: 700;
+}
+
+.el-tabs__active-bar {
+  background-color: var(--rust);
+}
+
+.el-pagination.is-background .el-pager li.is-active {
+  background-color: var(--rust);
+  color: var(--paper);
+}
+
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background-color: var(--rust);
+  border-color: var(--rust);
+  color: var(--paper);
+  box-shadow: -1px 0 0 0 var(--rust);
+}
+
+.el-drawer__header {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+}
+
+.el-dialog {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-strong);
+}
+
+.el-dialog__title {
+  color: var(--ink);
+  font-weight: 700;
+}

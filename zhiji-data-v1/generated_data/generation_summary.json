@@ -1,0 +1,22 @@
+{
+  "schema_version": "zhiji-v1",
+  "counts": {
+    "garment_types": 10,
+    "garments": 1200,
+    "customers": 2500,
+    "rental_orders": 10000,
+    "order_items": 30000,
+    "inventory_events": 120228
+  },
+  "multi_item_order_ratio": 0.8186,
+  "completed_order_ratio": 0.9885,
+  "overdue_return_ratio": 0.1507,
+  "file_sha256": {
+    "garment_types.csv": "2b5aba1ae120d35fc165fc8bf23964914805082fe47ea13219664c523560945a",
+    "garments.csv": "0c7e53b0c0aeba545fc72842f5440cd17a7caa2b844814098f20f86d36ce67d8",
+    "customers.csv": "85400508f4f48e38ef49a06fbceede4e1c32437dbb1517544fc7d363503cae20",
+    "rental_orders.csv": "1dcf7c409711371c58d6ddc66366f0b4f60e8a175df9971a473b400a92580cc1",
+    "order_items.csv": "9800dc26bbdb452bc346b4c2324bfaceea04616144fd421b069ce21757dafa43",
+    "inventory_events.csv": "f2547fd93529497f11fa4985712518b30a5322f0acc3b5a53452d8b38bbd20a0"
+  }
+}

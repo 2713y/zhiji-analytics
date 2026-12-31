@@ -1,0 +1,91 @@
+{
+  "target_pairs": [
+    [
+      "汉服",
+      "配饰"
+    ],
+    [
+      "民族服装",
+      "配饰"
+    ],
+    [
+      "礼服",
+      "配饰"
+    ],
+    [
+      "儿童演出服",
+      "道具"
+    ]
+  ],
+  "peak_windows": [
+    {
+      "months": [
+        5,
+        6
+      ],
+      "reason": "毕业季"
+    },
+    {
+      "months": [
+        10
+      ],
+      "reason": "节庆与主题活动"
+    },
+    {
+      "months": [
+        12
+      ],
+      "reason": "年会与新年演出"
+    }
+  ],
+  "injected_anomalies": [
+    {
+      "date": "2024-01-12",
+      "kind": "demand_spike",
+      "reason": "春季高校联合戏曲展演",
+      "target_multiplier": 2.8
+    },
+    {
+      "date": "2024-03-31",
+      "kind": "demand_dip",
+      "reason": "强对流暴雨天气演出延期",
+      "target_multiplier": 0.2
+    },
+    {
+      "date": "2024-08-09",
+      "kind": "demand_spike",
+      "reason": "暑期文旅国风巡游活动",
+      "target_multiplier": 2.9
+    },
+    {
+      "date": "2025-02-11",
+      "kind": "demand_spike",
+      "reason": "临时大型团体演出",
+      "target_multiplier": 2.7
+    },
+    {
+      "date": "2025-04-07",
+      "kind": "demand_dip",
+      "reason": "门店临时盘点与洗护检修",
+      "target_multiplier": 0.22
+    },
+    {
+      "date": "2025-07-03",
+      "kind": "demand_spike",
+      "reason": "市级青少年才艺复赛",
+      "target_multiplier": 2.6
+    },
+    {
+      "date": "2026-01-17",
+      "kind": "demand_spike",
+      "reason": "企业临时周年庆晚会",
+      "target_multiplier": 2.8
+    },
+    {
+      "date": "2026-03-13",
+      "kind": "demand_dip",
+      "reason": "区域交通管制活动取消",
+      "target_multiplier": 0.2
+    }
+  ]
+}
