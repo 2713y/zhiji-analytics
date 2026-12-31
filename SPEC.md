@@ -39,8 +39,8 @@
 | 角色 | 登录要求 | 允许访问范围 | 限流保护 |
 | :--- | :--- | :--- | :--- |
 | `viewer` | 免登录默认 | 全部 `GET` 查询接口、`POST /api/v1/assistant/query`、`POST /api/v1/garments/labels`（只读二维码 PNG 预览）、`GET /api/v1/scan-events/demo-samples` | 问数 `10/min` |
-| `staff` | 一键签发 JWT | 继承 `viewer` + `POST /api/v1/scan-events` | 写操作 `30/min` |
-| `manager` | 一键签发 JWT | 继承 `staff` + `POST /api/v1/orders`、`POST /api/v1/garments` | 写操作 `30/min` |
+| `staff` | 一键签发 JWT | 继承 `viewer` + `POST /api/v1/scan-events`（扫码）与 `POST /api/v1/orders`（开单） | 写操作 `30/min` |
+| `manager` | 一键签发 JWT | 继承 `staff` + `POST /api/v1/garments`（新建服装资产） | 写操作 `30/min` |
 | `admin` | `X-Admin-Token` Header | `POST /api/v1/admin/sandbox-reset`（触发基准数据重置） | — |
 
 - **认证接口**：
