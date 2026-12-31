@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -15,6 +15,9 @@ from backend.app.models import (
     ScanEvent,
     SystemMeta,
 )
+
+SH_TZ = timezone(timedelta(hours=8))
+BASE_NOW = datetime.now(SH_TZ).replace(minute=0, second=0, microsecond=0)
 
 RESPONSE_FIELDS = {
     "event_id",
@@ -43,7 +46,7 @@ def scan_payload(
         "event_id": str(uuid4()),
         "code": qr_code(garment_id),
         "action": action,
-        "occurred_at": "2026-12-23T12:00:00+08:00",
+        "occurred_at": BASE_NOW.isoformat(),
     }
     payload.update(overrides)
     return payload
@@ -55,8 +58,8 @@ def create_order(client: TestClient, garment_ids: list[int] = [4]) -> dict[str, 
         json={
             "customer_name": "扫码测试剧团",
             "phone": "13800000000",
-            "rented_at": "2026-12-22T10:00:00+08:00",
-            "due_at": "2026-12-24T11:00:00+08:00",
+            "rented_at": (BASE_NOW - timedelta(days=1)).isoformat(),
+            "due_at": (BASE_NOW + timedelta(days=1, hours=1)).isoformat(),
             "garment_ids": garment_ids,
         },
     )
@@ -241,7 +244,7 @@ def test_same_event_id_with_different_content_returns_409(
 ) -> None:
     payload = scan_payload(garment_id=2, action="STOCK_IN")
     assert client.post("/api/v1/scan-events", json=payload).status_code == 200
-    changed = dict(payload, occurred_at="2026-12-23T12:00:01+08:00")
+    changed = dict(payload, occurred_at=(BASE_NOW + timedelta(seconds=1)).isoformat())
 
     response = client.post("/api/v1/scan-events", json=changed)
 
@@ -306,19 +309,20 @@ def test_return_infers_order_and_completes_after_all_garments_return(
     assert partial_order["status"] == "ACTIVE"
     assert partial_order["returned_at"] is None
 
+    final_at = BASE_NOW + timedelta(hours=1)
     final = client.post(
         "/api/v1/scan-events",
         json=scan_payload(
             garment_id=4,
             action="RETURN",
             order_id=order["order_id"],
-            occurred_at="2026-12-23T13:00:00+08:00",
+            occurred_at=final_at.isoformat(),
         ),
     )
     assert final.status_code == 200
     completed_order = client.get(f"/api/v1/orders/{order['order_id']}").json()
     assert completed_order["status"] == "COMPLETED"
-    assert completed_order["returned_at"] == "2026-12-23T05:00:00Z"
+    assert completed_order["returned_at"] == final_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     with database() as session:
         assert session.get(Garment, 1).status == "CLEANING"
         assert session.get(Garment, 4).status == "CLEANING"
