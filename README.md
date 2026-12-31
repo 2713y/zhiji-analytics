@@ -96,7 +96,7 @@ docker compose logs -f app
 
 ## CI
 
-`.github/workflows/ci.yml` 三個 job：
+`.github/workflows/ci.yml` 三个 job：
 
 1. **backend** —— `uv sync --frozen` → `pytest` → `alembic upgrade head`（SQLite）→ 压测脚本小规模冒烟；
 2. **frontend** —— Node 20 `npm ci` → `npm run build`（含 `vue-tsc` 类型检查）；
