@@ -42,7 +42,7 @@ class Garment(Base):
         Index("ix_garments_type_size_status", "type_id", "size", "status"),
     )
 
-    garment_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    garment_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     garment_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     public_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     type_id: Mapped[int] = mapped_column(
@@ -58,7 +58,7 @@ class Garment(Base):
 class Customer(Base):
     __tablename__ = "customers"
 
-    customer_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    customer_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     customer_name: Mapped[str] = mapped_column(String(255), nullable=False)
     phone: Mapped[str] = mapped_column(String(64), nullable=False)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -87,7 +87,7 @@ class RentalOrder(Base):
         Index("ix_rental_orders_customer_id", "customer_id"),
     )
 
-    order_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    order_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_no: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     customer_id: Mapped[int] = mapped_column(
         ForeignKey("customers.customer_id", ondelete="RESTRICT"), nullable=False
@@ -119,7 +119,7 @@ class OrderItem(Base):
         Index("ix_order_items_garment_id", "garment_id"),
     )
 
-    order_item_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    order_item_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_id: Mapped[int] = mapped_column(
         ForeignKey("rental_orders.order_id", ondelete="CASCADE"), nullable=False
     )
@@ -147,7 +147,7 @@ class InventoryEvent(Base):
         Index("ix_inventory_events_order_id", "order_id"),
     )
 
-    event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     garment_id: Mapped[int] = mapped_column(
         ForeignKey("garments.garment_id", ondelete="RESTRICT"), nullable=False
     )

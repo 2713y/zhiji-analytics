@@ -489,7 +489,12 @@ def _fallback_response(
     )
 
 
-def query_assistant(db: Session, question: str) -> AssistantResponse:
+def query_assistant(
+    db: Session,
+    question: str,
+    *,
+    use_llm: bool = True,
+) -> AssistantResponse:
     started = perf_counter()
     revision = _data_version(db)
     category_ids = {item.type_name: item.type_id for item in list_garment_types(db)}
@@ -497,6 +502,7 @@ def query_assistant(db: Session, question: str) -> AssistantResponse:
         question,
         category_ids=category_ids,
         anchor=_max_business_date(db),
+        use_llm=use_llm,
     )
     if decision.fallback or decision.intent is None:
         return _fallback_response(decision, revision, started)

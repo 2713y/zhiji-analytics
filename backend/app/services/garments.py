@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -95,6 +97,7 @@ def list_garment_types(session: Session) -> list[GarmentTypeResponse]:
 
 
 def _insert_garment(session: Session, payload: GarmentCreateRequest) -> GarmentResponse:
+    # 前置校验：品类不存在时在写入之前抛出，既不消耗自增主键也不占用任何行锁。
     garment_type = session.get(GarmentType, payload.type_id)
     if garment_type is None:
         raise BusinessError(
@@ -103,11 +106,11 @@ def _insert_garment(session: Session, payload: GarmentCreateRequest) -> GarmentR
             "服装品类不存在",
             {"type_id": payload.type_id},
         )
-    garment_id = (session.scalar(select(func.max(Garment.garment_id))) or 0) + 1
+    # 以临时 UUID 唯一码插入，交由数据库分配自增主键，避免 select(max(id)) + 1 的并发碰撞。
+    token = uuid4().hex
     garment = Garment(
-        garment_id=garment_id,
-        garment_code=f"{garment_type.type_code}-{garment_id:06d}",
-        public_id=f"g{garment_id:08d}",
+        garment_code=f"TMP-{token}",
+        public_id=f"tmp-{token}",
         type_id=payload.type_id,
         size=payload.size,
         color=payload.color,
@@ -116,6 +119,9 @@ def _insert_garment(session: Session, payload: GarmentCreateRequest) -> GarmentR
         created_at=utc_now(),
     )
     session.add(garment)
+    session.flush()
+    garment.garment_code = f"{garment_type.type_code}-{garment.garment_id:06d}"
+    garment.public_id = f"g{garment.garment_id:08d}"
     session.flush()
     return garment_response(garment, garment_type.type_name)
 

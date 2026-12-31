@@ -141,6 +141,7 @@ def get_anomalies(
     return _cached(
         session,
         ("anomalies", revision, resolved_start, resolved_end, metric),
+        AnomalyResponse,
         lambda: _build_anomalies(
             session,
             start=resolved_start,

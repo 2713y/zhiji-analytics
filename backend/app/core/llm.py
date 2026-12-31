@@ -1,14 +1,19 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from datetime import datetime, timezone
+from threading import Lock
+from typing import Any, Literal
 
 from openai import OpenAI
 from pydantic import ValidationError
 
+from backend.app.core.cache import Redis, RedisError, analytics_cache
 from backend.app.core.config import get_settings
 from backend.app.schemas.assistant import AssistantIntent, LLMRoute
 
 MAX_PARSE_RETRIES = 2
+QUOTA_PREFIX = "zhiji:v1:llm_quota"
+QUOTA_KEY_TTL_SECONDS = 3 * 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -97,4 +102,79 @@ def classify_question(question: str, *, category_names: Sequence[str]) -> LLMCla
         json_failures=json_failures,
         error="invalid_response",
     )
+
+
+class DailyLLMQuota:
+    """每日总调用次数熔断（Redis 计数，单机退化为进程内计数）。
+
+    ``limit <= 0`` 表示不限量。超限后调用方拿到 ``False``，据此把
+    ``use_llm`` 置为 False，整条链路自动回落到确定性规则引擎。
+    """
+
+    def __init__(self, limit: int, *, prefix: str = QUOTA_PREFIX) -> None:
+        self.limit = limit
+        self.prefix = prefix
+        self._lock = Lock()
+        self._memory: dict[str, int] = {}
+
+    @staticmethod
+    def _today() -> str:
+        return datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    def _key(self, day: str) -> str:
+        return f"{self.prefix}:{day}"
+
+    def _acquire_redis(self, day: str) -> bool | None:
+        cache = analytics_cache()
+        client = cache.client()
+        if client is None or Redis is None:
+            return None
+        try:
+            pipe = client.pipeline()
+            pipe.incr(self._key(day))
+            pipe.expire(self._key(day), QUOTA_KEY_TTL_SECONDS)
+            used = int(pipe.execute()[0])
+        except (RedisError, OSError):
+            return None
+        return used <= self.limit
+
+    def _acquire_memory(self, day: str) -> bool:
+        with self._lock:
+            if len(self._memory) > 7:
+                newest = max(self._memory)
+                self._memory = {newest: self._memory[newest]}
+            used = self._memory.get(day, 0) + 1
+            self._memory[day] = used
+        return used <= self.limit
+
+    def try_acquire(self) -> bool:
+        if self.limit <= 0:
+            return True
+        day = self._today()
+        decision = self._acquire_redis(day)
+        if decision is None:
+            decision = self._acquire_memory(day)
+        return decision
+
+    def snapshot(self) -> dict[str, Any]:
+        day = self._today()
+        with self._lock:
+            used = self._memory.get(day, 0)
+        return {"limit": self.limit, "used": used, "day": day, "unlimited": self.limit <= 0}
+
+    def reset(self) -> None:
+        with self._lock:
+            self._memory.clear()
+
+
+llm_budget = DailyLLMQuota(get_settings().llm_daily_quota)
+
+
+__all__ = [
+    "DailyLLMQuota",
+    "LLMClassification",
+    "classify_question",
+    "llm_budget",
+]
+
 

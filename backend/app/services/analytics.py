@@ -10,15 +10,17 @@
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from datetime import date, datetime, time, timedelta, timezone
+from hashlib import sha256
 from threading import RLock
 from typing import Any, TypeVar, cast
 from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import ColumnElement, Integer, and_, case, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from backend.app.core.cache import analytics_cache
 from backend.app.core.errors import BusinessError
 from backend.app.models import Garment, GarmentType, OrderItem, RentalOrder, SystemMeta
 from backend.app.schemas.analytics import (
@@ -71,8 +73,16 @@ def _data_version(session: Session) -> int:
 def _cached(
     session: Session,
     key: CacheKey,
+    model: type[ResponseT],
     builder: Callable[[], ResponseT],
 ) -> ResponseT:
+    """两级缓存：进程内 LRU（L1）→ 版本化 Redis（L2）→ 数据库构建。
+
+    L1 命中直接返回**同一对象引用**，以满足
+    ``test_cache_is_reused_only_within_the_same_data_version`` 的 ``is`` 断言。
+    L2 的键包含 ``data_version``，写操作推进版本号后旧键自然失效。
+    """
+
     engine = cast(Engine, session.get_bind())
     with _CACHE_LOCK:
         cache = _CACHE.get(engine)
@@ -80,13 +90,32 @@ def _cached(
             value = cast(ResponseT, cache.pop(key))
             cache[key] = value
             return value
+
+    version = key[1] if isinstance(key[1], int) else 0
+    fingerprint = sha256(repr(key).encode("utf-8")).hexdigest()[:40]
+    redis_cache = analytics_cache()
+    payload = redis_cache.get(version, fingerprint)
+    if payload is not None:
+        try:
+            restored = model.model_validate(payload)
+        except ValidationError:
+            restored = None
+        if restored is not None:
+            _remember(engine, key, restored)
+            return restored
+
     value = builder()
+    _remember(engine, key, value)
+    redis_cache.set(version, fingerprint, value.model_dump(mode="json"))
+    return value
+
+
+def _remember(engine: Engine, key: CacheKey, value: BaseModel) -> None:
     with _CACHE_LOCK:
         cache = _CACHE.setdefault(engine, OrderedDict())
         cache[key] = value
         while len(cache) > CACHE_SIZE:
             cache.popitem(last=False)
-    return value
 
 
 def _as_date(value: date | str) -> date:
@@ -244,6 +273,7 @@ def get_dashboard_summary(
     return _cached(
         session,
         ("summary", revision, resolved_start, resolved_end, type_id),
+        DashboardSummaryResponse,
         lambda: _build_summary(session, resolved_start, resolved_end, type_id, revision),
     )
 
@@ -321,6 +351,7 @@ def get_trend(
     return _cached(
         session,
         ("trend", revision, resolved_start, resolved_end, granularity, metric, type_id),
+        TrendResponse,
         lambda: _build_trend(
             session,
             resolved_start,
@@ -400,6 +431,7 @@ def get_category_rank(
     return _cached(
         session,
         ("category-rank", revision, resolved_start, resolved_end, metric, limit),
+        CategoryRankResponse,
         lambda: _build_category_rank(
             session, resolved_start, resolved_end, metric, limit, revision
         ),
@@ -505,6 +537,7 @@ def get_terrain(
     return _cached(
         session,
         ("terrain", revision, days, metric),
+        TerrainResponse,
         lambda: _build_terrain(session, days, metric, revision),
     )
 
@@ -646,6 +679,7 @@ def get_utilization(
             page,
             page_size,
         ),
+        UtilizationResponse,
         lambda: _build_utilization(
             session, resolved_start, resolved_end, type_id, page, page_size
         ),

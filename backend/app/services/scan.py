@@ -1,5 +1,6 @@
 import math
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.errors import BusinessError
 from backend.app.core.events import EventBus, event_bus
-from backend.app.core.qr import verify_qr_payload
+from backend.app.core.qr import build_qr_payload, verify_qr_payload
 from backend.app.models import (
     Garment,
     GarmentType,
@@ -16,10 +17,15 @@ from backend.app.models import (
     OrderItem,
     RentalOrder,
     ScanEvent,
-    SystemMeta,
     utc_now,
 )
-from backend.app.schemas.scan import ScanEventRequest, ScanEventResponse
+from backend.app.schemas.scan import (
+    DemoScanSample,
+    DemoScanSampleResponse,
+    ScanEventRequest,
+    ScanEventResponse,
+)
+from backend.app.services.mutations import bump_data_version
 
 ALLOWED_ACTIONS = {
     "PENDING": ["STOCK_IN", "RETIRE"],
@@ -47,6 +53,13 @@ SUCCESS_MESSAGES = {
     "MAINTENANCE": "服装已转入维修",
     "RETIRE": "服装已报废",
 }
+DEMO_SAMPLE_LABELS = {
+    "RETURN": "归还（在租服装）",
+    "CLEAN_DONE": "洗护完成（洗护中服装）",
+    "CLEAN": "送洗（洗护中服装）",
+    "STOCK_IN": "入库（待入库服装）",
+    "CHECK_OUT": "出租（在库服装）",
+}
 
 
 def _utc(value: datetime) -> datetime:
@@ -61,18 +74,6 @@ def _request_snapshot(payload: ScanEventRequest) -> dict[str, Any]:
         "order_id": payload.order_id,
         "occurred_at": _utc(payload.occurred_at).isoformat(),
     }
-
-
-def _lock_data_version(session: Session) -> tuple[SystemMeta, int]:
-    meta = session.get(SystemMeta, "data_version", with_for_update=True)
-    if meta is None:
-        meta = SystemMeta(key="data_version", value="0")
-        session.add(meta)
-        session.flush()
-    try:
-        return meta, int(meta.value)
-    except ValueError as exc:
-        raise BusinessError(500, "DATA_VERSION_INVALID", "数据版本状态无效") from exc
 
 
 def _replay_response(scan: ScanEvent, request: dict[str, Any]) -> ScanEventResponse:
@@ -164,10 +165,8 @@ def _checkout(
             {"order_id": order_id, "status": status},
         )
     days = _rental_days(order)
-    item_id = (session.scalar(select(func.max(OrderItem.order_item_id))) or 0) + 1
     session.add(
         OrderItem(
-            order_item_id=item_id,
             order_id=order_id,
             garment_id=garment.garment_id,
             daily_rent_cents=garment_type.daily_rent_cents,
@@ -242,12 +241,24 @@ def _finish_return(
         order.returned_at = occurred_at
 
 
+@dataclass(frozen=True)
+class _ScanOutcome:
+    garment_id: int
+    garment_code: str
+    status: str
+    order_id: int | None
+    action: str
+    processed_at: datetime
+    message: str
+
+
 def _process_new_scan(
     session: Session,
     payload: ScanEventRequest,
     secret: str,
-    revision: int,
-) -> ScanEventResponse:
+) -> _ScanOutcome:
+    # 顺序严格为：验签 -> 锁定单件服装 -> 状态机校验 -> 业务写入；
+    # 任何前置校验失败都发生在 INSERT / flush 之前，零锁占用且不消耗自增主键。
     public_id = verify_qr_payload(payload.code, secret)
     garment, garment_type = _lock_garment(session, public_id)
     _validate_transition(garment, payload.action)
@@ -265,14 +276,12 @@ def _process_new_scan(
     if returning_order is not None:
         _finish_return(session, returning_order, occurred_at, processed_at)
 
-    event_id = (session.scalar(select(func.max(InventoryEvent.event_id))) or 0) + 1
     detail: dict[str, Any] = {"scan_event_id": str(payload.event_id)}
     if order_id is not None:
         order = returning_order or _lock_order(session, order_id)
         detail["order_no"] = order.order_no
     session.add(
         InventoryEvent(
-            event_id=event_id,
             garment_id=garment.garment_id,
             order_id=order_id,
             event_type=payload.action,
@@ -280,15 +289,13 @@ def _process_new_scan(
             detail_json=detail,
         )
     )
-    return ScanEventResponse(
-        event_id=str(payload.event_id),
-        duplicate=False,
+    session.flush()
+    return _ScanOutcome(
         garment_id=garment.garment_id,
         garment_code=garment.garment_code,
-        action=payload.action,
         status=garment.status,
         order_id=order_id,
-        revision=revision,
+        action=payload.action,
         processed_at=processed_at,
         message=SUCCESS_MESSAGES[payload.action],
     )
@@ -304,7 +311,7 @@ def submit_scan_event(
     revision_to_publish: int | None = None
     try:
         with session.begin():
-            meta, current_revision = _lock_data_version(session)
+            # 幂等重放优先：命中既有事件直接返回，整个过程不触碰任何全局锁。
             existing = session.scalar(
                 select(ScanEvent)
                 .where(ScanEvent.event_id == str(payload.event_id))
@@ -313,9 +320,21 @@ def submit_scan_event(
             if existing is not None:
                 response = _replay_response(existing, request)
             else:
-                revision = current_revision + 1
-                response = _process_new_scan(session, payload, secret, revision)
-                stored_response = response.model_dump(mode="json")
+                outcome = _process_new_scan(session, payload, secret)
+                # 数据版本号推进放在业务写入全部 flush 之后的事务最末尾。
+                revision = bump_data_version(session)
+                response = ScanEventResponse(
+                    event_id=str(payload.event_id),
+                    duplicate=False,
+                    garment_id=outcome.garment_id,
+                    garment_code=outcome.garment_code,
+                    action=outcome.action,
+                    status=outcome.status,
+                    order_id=outcome.order_id,
+                    revision=revision,
+                    processed_at=outcome.processed_at,
+                    message=outcome.message,
+                )
                 session.add(
                     ScanEvent(
                         event_id=str(payload.event_id),
@@ -326,10 +345,9 @@ def submit_scan_event(
                         occurred_at=_utc(payload.occurred_at),
                         processed_at=response.processed_at,
                         request_json=request,
-                        response_json=stored_response,
+                        response_json=response.model_dump(mode="json"),
                     )
                 )
-                meta.value = str(revision)
                 session.flush()
                 revision_to_publish = revision
     except IntegrityError:
@@ -345,3 +363,149 @@ def submit_scan_event(
     if revision_to_publish is not None:
         events.publish_data_changed(revision_to_publish)
     return response
+
+
+def _demo_sample(
+    action: str,
+    garment: Garment,
+    secret: str,
+    *,
+    order_id: int | None = None,
+    requires_new_order: bool = False,
+    note: str = "",
+) -> DemoScanSample:
+    return DemoScanSample(
+        action=action,
+        label=DEMO_SAMPLE_LABELS[action],
+        code=build_qr_payload(garment.public_id, secret),
+        garment_id=garment.garment_id,
+        garment_code=garment.garment_code,
+        public_id=garment.public_id,
+        order_id=order_id,
+        requires_new_order=requires_new_order,
+        note=note,
+    )
+
+
+def _garment_with_status(session: Session, status: str) -> Garment | None:
+    return session.scalar(
+        select(Garment)
+        .where(Garment.status == status)
+        .order_by(Garment.garment_id)
+        .limit(1)
+    )
+
+
+def get_demo_scan_samples(
+    session: Session,
+    secret: str,
+    *,
+    now: datetime | None = None,
+) -> DemoScanSampleResponse:
+    """构造可直接提交的演示扫码样本（纯只读，不加锁、不写库）。"""
+
+    processed_at = _utc(now or utc_now())
+    items: list[DemoScanSample] = []
+
+    rented = session.execute(
+        select(Garment, RentalOrder.order_id)
+        .join(OrderItem, OrderItem.garment_id == Garment.garment_id)
+        .join(RentalOrder, RentalOrder.order_id == OrderItem.order_id)
+        .where(Garment.status == "RENTED", RentalOrder.status.in_(["ACTIVE", "OVERDUE"]))
+        .order_by(RentalOrder.rented_at.desc(), Garment.garment_id)
+        .limit(1)
+    ).first()
+    if rented is not None:
+        items.append(
+            _demo_sample(
+                "RETURN",
+                rented[0],
+                secret,
+                order_id=int(rented[1]),
+                note="这些服装当前在租，扫码即可完成归还并进入洗护。",
+            )
+        )
+
+    cleaning = _garment_with_status(session, "CLEANING")
+    if cleaning is not None:
+        items.append(
+            _demo_sample(
+                "CLEAN_DONE",
+                cleaning,
+                secret,
+                note="洗护完成后服装回到可出租状态。",
+            )
+        )
+        items.append(
+            _demo_sample("CLEAN", cleaning, secret, note="洗护中的服装可重复记录送洗事件。")
+        )
+
+    pending = _garment_with_status(session, "PENDING")
+    if pending is not None:
+        items.append(
+            _demo_sample("STOCK_IN", pending, secret, note="待入库服装扫码后即可出租。")
+        )
+
+    active_order = session.scalar(
+        select(RentalOrder)
+        .where(RentalOrder.status == "ACTIVE", RentalOrder.due_at > processed_at)
+        .order_by(RentalOrder.order_id)
+        .limit(1)
+    )
+    checkout_garments = session.scalars(
+        select(Garment)
+        .where(Garment.status == "AVAILABLE")
+        .order_by(Garment.garment_id)
+        .limit(2)
+    ).all()
+    if checkout_garments:
+        if active_order is not None:
+            items.append(
+                _demo_sample(
+                    "CHECK_OUT",
+                    checkout_garments[0],
+                    secret,
+                    order_id=active_order.order_id,
+                    note="把在库服装追加到当前未逾期的活跃订单。",
+                )
+            )
+        elif len(checkout_garments) == 2:
+            first, second = checkout_garments
+            items.append(
+                _demo_sample(
+                    "CHECK_OUT",
+                    first,
+                    secret,
+                    requires_new_order=True,
+                    note="基准数据没有未逾期活跃订单：先用本件服装创建今日订单。",
+                )
+            )
+            items.append(
+                _demo_sample(
+                    "CHECK_OUT",
+                    second,
+                    secret,
+                    requires_new_order=True,
+                    note="订单创建成功后，把上一步返回的订单 ID 填入本件服装再出租。",
+                )
+            )
+        else:
+            items.append(
+                _demo_sample(
+                    "CHECK_OUT",
+                    checkout_garments[0],
+                    secret,
+                    requires_new_order=True,
+                    note="没有可追加的活跃订单：先以本件服装创建今日订单。",
+                )
+            )
+
+    return DemoScanSampleResponse(
+        items=items,
+        today=date(
+            processed_at.year,
+            processed_at.month,
+            processed_at.day,
+        ),
+        fresh_order_due_at=processed_at + timedelta(days=3),
+    )

@@ -1,6 +1,7 @@
 import math
 from datetime import date, datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -156,9 +157,7 @@ def _find_customer(session: Session, payload: OrderCreateRequest) -> Customer:
     )
     if customer is not None:
         return customer
-    customer_id = (session.scalar(select(func.max(Customer.customer_id))) or 0) + 1
     customer = Customer(
-        customer_id=customer_id,
         customer_name=payload.customer_name,
         phone=payload.phone,
         notes="",
@@ -208,6 +207,7 @@ def _lock_garments(
 
 
 def _insert_order(session: Session, payload: OrderCreateRequest) -> OrderResponse:
+    # 全部前置校验在写入之前完成：服装不存在 / 不可租、客户信息非法都不会消耗自增主键。
     locked = _lock_garments(session, payload.garment_ids)
     customer = _find_customer(session, payload)
     rental_days = max(
@@ -217,11 +217,9 @@ def _insert_order(session: Session, payload: OrderCreateRequest) -> OrderRespons
     total_cents = sum(
         locked[garment_id][1].daily_rent_cents for garment_id in payload.garment_ids
     ) * rental_days
-    order_id = (session.scalar(select(func.max(RentalOrder.order_id))) or 0) + 1
-    order_no = f"ZJ{payload.rented_at:%Y%m%d}{order_id:06d}"
+    # 以临时 UUID 订单号插入，交由数据库分配自增主键后在同事务内回填正式业务编码。
     order = RentalOrder(
-        order_id=order_id,
-        order_no=order_no,
+        order_no=f"TMP-{uuid4().hex}",
         customer_id=customer.customer_id,
         status="ACTIVE",
         rented_at=_utc(payload.rented_at),
@@ -232,37 +230,33 @@ def _insert_order(session: Session, payload: OrderCreateRequest) -> OrderRespons
     )
     session.add(order)
     session.flush()
+    order_no = f"ZJ{payload.rented_at:%Y%m%d}{order.order_id:06d}"
+    order.order_no = order_no
+    session.flush()
 
-    next_item_id = (session.scalar(select(func.max(OrderItem.order_item_id))) or 0) + 1
-    next_event_id = (session.scalar(select(func.max(InventoryEvent.event_id))) or 0) + 1
     for garment_id in payload.garment_ids:
         garment, garment_type = locked[garment_id]
         daily_rent_cents = garment_type.daily_rent_cents
         subtotal_cents = daily_rent_cents * rental_days
         session.add(
             OrderItem(
-                order_item_id=next_item_id,
-                order_id=order_id,
+                order_id=order.order_id,
                 garment_id=garment_id,
                 daily_rent_cents=daily_rent_cents,
                 rental_days=rental_days,
                 subtotal_cents=subtotal_cents,
             )
         )
-        next_item_id += 1
         garment.status = "RENTED"
         session.add(
             InventoryEvent(
-                event_id=next_event_id,
                 garment_id=garment_id,
-                order_id=order_id,
+                order_id=order.order_id,
                 event_type="CHECK_OUT",
                 occurred_at=_utc(payload.rented_at),
                 detail_json={"order_no": order_no},
             )
         )
-        next_event_id += 1
-    order.total_cents = total_cents
     session.flush()
     return _order_with_items(session, order, customer.customer_name)
 

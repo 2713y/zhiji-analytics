@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     admin_reset_token: SecretStr | None = None
     sandbox_auto_reset_hours: float = Field(default=0.0, ge=0)
     redis_url: str | None = None
+    cache_ttl_seconds: int = Field(default=600, ge=1)
+    rate_limit_enabled: bool = True
     rate_limit_write_per_min: int = Field(default=30, ge=1)
     rate_limit_llm_per_min: int = Field(default=10, ge=1)
     seed_data_dir: Path = Path("zhiji-data-v1/generated_data")

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -35,3 +36,21 @@ class ScanEventResponse(BaseModel):
     revision: int
     processed_at: ApiDateTime
     message: str
+
+
+class DemoScanSample(BaseModel):
+    action: ScanAction
+    label: str
+    code: str
+    garment_id: int
+    garment_code: str
+    public_id: str
+    order_id: int | None = None
+    requires_new_order: bool = False
+    note: str = ""
+
+
+class DemoScanSampleResponse(BaseModel):
+    items: list[DemoScanSample]
+    today: date
+    fresh_order_due_at: ApiDateTime

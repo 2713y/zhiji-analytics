@@ -4,7 +4,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
+from backend.app.core.auth import require_role
 from backend.app.core.database import get_db
+from backend.app.core.ratelimit import write_rate_limit
 from backend.app.schemas.garments import PageResponse
 from backend.app.schemas.orders import (
     OrderCreateRequest,
@@ -49,6 +51,11 @@ def order_detail(
     return get_order_detail(db, order_id)
 
 
-@router.post("/orders", response_model=OrderResponse, status_code=201)
+@router.post(
+    "/orders",
+    response_model=OrderResponse,
+    status_code=201,
+    dependencies=[Depends(write_rate_limit), Depends(require_role("staff"))],
+)
 def order_create(db: Database, payload: OrderCreateRequest) -> OrderResponse:
     return create_order(db, payload)

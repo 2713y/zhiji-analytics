@@ -6,8 +6,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.analysis_runs import router as analysis_runs_router
+from backend.app.api.admin import router as admin_router
 from backend.app.api.analytics import router as analytics_router
 from backend.app.api.assistant import router as assistant_router
+from backend.app.api.auth import router as auth_router
 from backend.app.api.dashboard import router as dashboard_router
 from backend.app.api.events import router as events_router
 from backend.app.api.garments import router as garments_router
@@ -17,10 +19,11 @@ from backend.app.api.health import router as health_router
 from backend.app.api.orders import router as orders_router
 from backend.app.api.scan import router as scan_router
 from backend.app.core.config import get_settings
-from backend.app.core.database import SessionLocal
+from backend.app.core.database import SessionLocal, engine
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.events import event_bus
 from backend.app.services.analysis_coordinator import AnalysisCoordinator
+from backend.app.services.sandbox import start_sandbox_scheduler, stop_sandbox_scheduler
 
 settings = get_settings()
 
@@ -38,9 +41,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     app.state.analysis_coordinator = coordinator
     await coordinator.start()
+    scheduler = start_sandbox_scheduler(
+        engine,
+        settings.seed_data_dir,
+        interval_hours=settings.sandbox_auto_reset_hours,
+    )
+    app.state.sandbox_scheduler = scheduler
     try:
         yield
     finally:
+        stop_sandbox_scheduler()
         await coordinator.stop()
 
 
@@ -54,6 +64,7 @@ app.add_middleware(
 )
 register_exception_handlers(app)
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(garments_router)
 app.include_router(orders_router)
 app.include_router(scan_router)
@@ -63,6 +74,7 @@ app.include_router(analytics_router)
 app.include_router(analysis_runs_router)
 app.include_router(assistant_router)
 app.include_router(exports_router)
+app.include_router(admin_router)
 if settings.frontend_dist is not None:
     mount_frontend(app, settings.frontend_dist)
 

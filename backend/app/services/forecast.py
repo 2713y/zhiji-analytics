@@ -336,6 +336,7 @@ def get_forecast(session: Session, *, type_id: int, horizon: int = 4) -> Forecas
     return _cached(
         session,
         ("forecast", revision, type_id, horizon),
+        ForecastResponse,
         lambda: _build_forecast(
             session,
             type_id=type_id,

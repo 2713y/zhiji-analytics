@@ -3,8 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
+from backend.app.core.auth import require_role
 from backend.app.core.config import get_settings
 from backend.app.core.database import get_db
+from backend.app.core.ratelimit import write_rate_limit
 from backend.app.schemas.garments import (
     GarmentCreateRequest,
     GarmentLabelRequest,
@@ -49,7 +51,12 @@ def garments_list(
     )
 
 
-@router.post("/garments", response_model=GarmentResponse, status_code=201)
+@router.post(
+    "/garments",
+    response_model=GarmentResponse,
+    status_code=201,
+    dependencies=[Depends(write_rate_limit), Depends(require_role("manager"))],
+)
 def garment_create(db: Database, payload: GarmentCreateRequest) -> GarmentResponse:
     return create_garment(db, payload)
 

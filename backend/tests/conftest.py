@@ -10,6 +10,12 @@ from sqlalchemy.pool import StaticPool
 
 os.environ.setdefault("ZHIJI_DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ.setdefault("ZHIJI_QR_SECRET", "pytest-only-secret")
+# 既有 138 个用例按"写接口免登录"的历史契约运行（SPEC §2.3 明确允许）。
+os.environ.setdefault("ZHIJI_AUTH_ENFORCE_WRITES", "false")
+os.environ.setdefault("ZHIJI_RATE_LIMIT_ENABLED", "false")
+os.environ.setdefault("ZHIJI_REDIS_URL", "")
+os.environ.setdefault("ZHIJI_ADMIN_RESET_TOKEN", "pytest-admin-token")
+os.environ.setdefault("ZHIJI_SANDBOX_AUTO_RESET_HOURS", "0")
 
 from backend.app.core.database import get_db
 from backend.app.main import app

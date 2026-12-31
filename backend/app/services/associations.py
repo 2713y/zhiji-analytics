@@ -179,6 +179,7 @@ def get_associations(
     return _cached(
         session,
         ("associations", revision, min_support, min_confidence, limit),
+        AssociationResponse,
         lambda: _build_associations(
             session,
             min_support=min_support,
