@@ -4,11 +4,14 @@ import { useRoute, useRouter } from "vue-router"
 import { isMockMode } from "@/api/client"
 import { triggerMockRealtimeMutation } from "@/api/mock/store"
 import { ensureRealtimeConnection } from "@/composables/useRealtime"
+import IdentitySwitcher from "@/components/IdentitySwitcher.vue"
 import { useDataStore } from "@/stores/data"
+import { useIdentityStore } from "@/stores/identity"
 
 const route = useRoute()
 const router = useRouter()
 const dataStore = useDataStore()
+const identity = useIdentityStore()
 
 const mobileDrawerOpen = ref(false)
 
@@ -48,6 +51,7 @@ function handleSimulateEvent() {
 }
 
 onMounted(() => {
+  void identity.restore()
   if (!isStandaloneMobile.value) {
     ensureRealtimeConnection()
   }
@@ -60,6 +64,9 @@ onMounted(() => {
     <div v-if="isMockMode" class="mock-strip">
       <span>Mock 开发模式（扫码将触发本地模拟状态变更）</span>
       <button type="button" class="strip-link" @click="goTo('/')">返回看板</button>
+    </div>
+    <div class="mobile-identity-strip">
+      <IdentitySwitcher compact />
     </div>
     <router-view />
   </div>
@@ -89,6 +96,7 @@ onMounted(() => {
         <span v-if="dataStore.lastEventNotice" class="event-notice">
           {{ dataStore.lastEventNotice }}
         </span>
+        <IdentitySwitcher />
         <span :class="realtimeBadge.cls">{{ realtimeBadge.text }}</span>
         <el-button
           v-if="isMockMode"
@@ -127,7 +135,8 @@ onMounted(() => {
           </div>
           <div class="side-meta tabular-nums">
             契约版本：zhiji-v1<br />
-            当前数据：v{{ dataStore.revision }}
+            当前数据：v{{ dataStore.revision }}<br />
+            当前身份：{{ identity.meta.shortLabel }}
           </div>
         </div>
       </aside>
@@ -174,6 +183,12 @@ onMounted(() => {
   border-bottom: 1px solid var(--ink);
   font-size: 12px;
   font-weight: 600;
+}
+
+.mobile-identity-strip {
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px 0;
 }
 
 .strip-link {

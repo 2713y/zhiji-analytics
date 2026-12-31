@@ -98,6 +98,39 @@ export function useScanner(options: UseScannerOptions) {
     submitLocked.value = false
   }
 
+  /** 解码用户上传的二维码图片：走 html5-qrcode 的 scanFile，不占用摄像头。 */
+  async function scanFile(file: File): Promise<string> {
+    const { Html5Qrcode: Html5QrcodeCtor, Html5QrcodeSupportedFormats } = await import(
+      "html5-qrcode"
+    )
+    const containerId = `${options.elementId}-file`
+    let container = document.getElementById(containerId)
+    if (!container) {
+      container = document.createElement("div")
+      container.id = containerId
+      container.style.position = "fixed"
+      container.style.left = "-9999px"
+      container.style.top = "0"
+      container.style.width = "320px"
+      container.style.height = "320px"
+      document.body.appendChild(container)
+    }
+    const helper = new Html5QrcodeCtor(containerId, {
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      useBarCodeDetectorIfSupported: false,
+      verbose: false,
+    })
+    try {
+      return await helper.scanFile(file, false)
+    } finally {
+      try {
+        helper.clear()
+      } catch {
+        // 清理阶段的异常不影响解码结果
+      }
+    }
+  }
+
   onUnmounted(() => {
     void stop()
   })
@@ -111,5 +144,6 @@ export function useScanner(options: UseScannerOptions) {
     start,
     stop,
     unlockSubmit,
+    scanFile,
   }
 }

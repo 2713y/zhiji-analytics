@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue"
 import { useRoute } from "vue-router"
-import { ApiClientError, normalizeApiError } from "@/api/client"
+import { ApiClientError, isMockMode, normalizeApiError } from "@/api/client"
 import { getOrders } from "@/api/orders"
-import { submitScanEvent } from "@/api/scan"
+import { getDemoScanSamples, submitScanEvent } from "@/api/scan"
+import IdentitySwitcher from "@/components/IdentitySwitcher.vue"
 import { useScanner } from "@/composables/useScanner"
-import type { Order, ScanAction, ScanEventResponse } from "@/types/api"
+import { useIdentityStore } from "@/stores/identity"
+import type { DemoScanSample, Order, ScanAction, ScanEventResponse } from "@/types/api"
 import {
   formatDateTime,
   GARMENT_STATUS_META,
@@ -14,6 +16,7 @@ import {
 } from "@/utils/format"
 
 const route = useRoute()
+const identity = useIdentityStore()
 
 const ACTIONS: ScanAction[] = [
   "STOCK_IN",
@@ -30,6 +33,13 @@ const orderIdInput = ref<string>("")
 const activeOrders = ref<Order[]>([])
 const manualCode = ref<string>("")
 const showManualBox = ref(false)
+
+// 演示样本与图片解码：让没有摄像头的桌面浏览器也能演示完整扫码链路
+const demoItems = ref<DemoScanSample[]>([])
+const demoBusy = ref(false)
+const demoError = ref<string | null>(null)
+const decodingFile = ref(false)
+const uploadError = ref<string | null>(null)
 
 // 幂等与重试状态：失败时保留原 event_id 与二维码内容
 const pendingCode = ref<string>("")
@@ -107,6 +117,7 @@ async function processCode(code: string, reusePending = false) {
     pendingCode.value = ""
     pendingEventId.value = ""
     pendingOccurredAt.value = ""
+    void loadDemoSamples()
   } catch (err) {
     const apiErr = normalizeApiError(err)
     if (apiErr instanceof ApiClientError && apiErr.status === 0) {
@@ -186,6 +197,51 @@ async function handleManualSubmit() {
   await processCode(manualCode.value, false)
 }
 
+async function loadDemoSamples() {
+  if (isMockMode) return
+  demoBusy.value = true
+  demoError.value = null
+  try {
+    const res = await getDemoScanSamples()
+    demoItems.value = res.items
+  } catch (err) {
+    demoError.value = normalizeApiError(err).message
+  } finally {
+    demoBusy.value = false
+  }
+}
+
+async function handleDemoSample(sample: DemoScanSample) {
+  lastError.value = null
+  lastSuccess.value = null
+  selectedAction.value = sample.action
+  if (sample.order_id) {
+    orderIdInput.value = String(sample.order_id)
+  }
+  manualCode.value = sample.code
+  showManualBox.value = true
+  await processCode(sample.code, false)
+}
+
+async function handleFilePicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  decodingFile.value = true
+  uploadError.value = null
+  lastError.value = null
+  try {
+    const decoded = await scanner.scanFile(file)
+    manualCode.value = decoded
+    await processCode(decoded, false)
+  } catch {
+    uploadError.value = "未能从图片中识别二维码，请换一张更清晰的图片，或改用摄像头/手动输入。"
+  } finally {
+    decodingFile.value = false
+    input.value = ""
+  }
+}
+
 async function loadActiveOrders() {
   try {
     const res = await getOrders({ status: "ACTIVE", page: 1, page_size: 10 })
@@ -204,6 +260,7 @@ onMounted(() => {
     orderIdInput.value = route.query.order_id
   }
   void loadActiveOrders()
+  void loadDemoSamples()
 })
 </script>
 
@@ -213,6 +270,42 @@ onMounted(() => {
       <h1>织机 · 手机扫码</h1>
       <p>扫描服装二维码完成出入库，电脑看板实时自动更新</p>
     </header>
+
+    <!-- 演示身份：访客只读 / 店员扫码 / 店长全权 -->
+    <section class="scan-card identity-card">
+      <div class="card-step">当前演示身份：{{ identity.meta.label }}</div>
+      <p class="identity-desc">{{ identity.meta.desc }}</p>
+      <IdentitySwitcher compact />
+      <p v-if="identity.isViewer" class="identity-warn">
+        访客身份下扫码提交会被服务端拒绝（401 AUTH_REQUIRED）。点选上方「店员扫码」即可写入。
+      </p>
+      <p v-else-if="!identity.can('scan:write')" class="identity-warn">
+        当前身份缺少 scan:write 权限，请切换到店员或店长。
+      </p>
+    </section>
+
+    <!-- 一键填入在库演示样本：桌面浏览器没有摄像头时也能演示完整链路 -->
+    <section v-if="demoItems.length > 0" class="scan-card">
+      <div class="card-step">演示样本（一键填入并提交）</div>
+      <p class="demo-note">以下样本来自当前数据库真实状态，点击即可直接提交。</p>
+      <div class="demo-list">
+        <button
+          v-for="sample in demoItems"
+          :key="`${sample.action}-${sample.garment_id}`"
+          type="button"
+          class="demo-chip"
+          :disabled="submitting || decodingFile"
+          @click="handleDemoSample(sample)"
+        >
+          <span class="demo-chip-head">
+            {{ SCAN_ACTION_META[sample.action].label }} · {{ sample.garment_code }}
+          </span>
+          <span class="demo-chip-note">{{ sample.note }}</span>
+        </button>
+      </div>
+      <p v-if="demoError" class="identity-warn">演示样本加载失败：{{ demoError }}</p>
+      <p v-else-if="demoBusy" class="demo-note">正在读取演示样本…</p>
+    </section>
 
     <!-- 1. 选择操作类型（大按钮 >= 48px，适配红米 8A 拇指触控） -->
     <section class="scan-card">
@@ -349,6 +442,17 @@ onMounted(() => {
         >
           提交手动输入
         </button>
+        <label class="upload-label" :class="{ disabled: decodingFile }">
+          <input
+            type="file"
+            accept="image/*"
+            class="upload-input"
+            :disabled="decodingFile"
+            @change="handleFilePicked"
+          />
+          {{ decodingFile ? "正在识别图片中的二维码…" : "上传二维码图片解码（无需摄像头）" }}
+        </label>
+        <p v-if="uploadError" class="identity-warn">{{ uploadError }}</p>
       </div>
     </section>
 
@@ -426,6 +530,91 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 700;
   color: var(--ink);
+}
+
+.identity-card {
+  border-color: var(--ink);
+  background: var(--cream);
+}
+
+.identity-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--purple);
+}
+
+.identity-warn {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rust);
+  line-height: 1.5;
+}
+
+.demo-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--purple);
+}
+
+.demo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.demo-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  min-height: 52px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--ink);
+  background: var(--soft-yellow);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.demo-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.demo-chip-head {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.demo-chip-note {
+  font-size: 11px;
+  color: var(--purple);
+}
+
+.upload-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.upload-label.disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.upload-input {
+  display: none;
 }
 
 .action-grid {

@@ -1,5 +1,6 @@
 import axios, { AxiosError } from "axios"
 import type { ApiErrorBody } from "@/types/api"
+import { getAuthToken } from "@/api/token"
 
 export const isMockMode: boolean = import.meta.env.VITE_USE_MOCK === "true"
 
@@ -58,3 +59,11 @@ apiClient.interceptors.response.use(
   (response) => response,
   (error: unknown) => Promise.reject(normalizeApiError(error)),
 )
+
+apiClient.interceptors.request.use((config) => {
+  const token = getAuthToken()
+  if (token) {
+    config.headers.set("Authorization", `Bearer ${token}`)
+  }
+  return config
+})

@@ -326,3 +326,41 @@ export interface AnalysisReadyMessage {
   algorithms: Array<"forecast" | "associations" | "anomalies">
   simulated?: boolean
 }
+
+/** 演示沙盒身份：与后端 `ISSUABLE_ROLES` 保持一致。 */
+export type DemoRole = "staff" | "manager"
+export type IdentityRole = "viewer" | DemoRole | "admin"
+
+export interface DemoTokenResponse {
+  access_token: string
+  token_type: "bearer"
+  role: IdentityRole
+  expires_at: ISODateTime
+  permissions: string[]
+}
+
+export interface IdentityResponse {
+  role: IdentityRole
+  authenticated: boolean
+  subject: string | null
+  permissions: string[]
+  auth_enforced: boolean
+}
+
+export interface DemoScanSample {
+  action: ScanAction
+  label: string
+  code: string
+  garment_id: number
+  garment_code: string
+  public_id: string
+  order_id: number | null
+  requires_new_order: boolean
+  note: string
+}
+
+export interface DemoScanSampleResponse {
+  items: DemoScanSample[]
+  today: string
+  fresh_order_due_at: ISODateTime
+}
