@@ -21,10 +21,16 @@ class LLMClassification:
 
 def _create_client() -> OpenAI:
     settings = get_settings()
+    base_url = (settings.llm_base_url or "").strip() or settings.ollama_base_url
+    api_key = (
+        settings.llm_api_key.get_secret_value()
+        if settings.llm_api_key is not None and settings.llm_api_key.get_secret_value()
+        else "ollama"
+    )
     return OpenAI(
-        base_url=settings.ollama_base_url,
-        api_key="ollama",
-        timeout=30.0,
+        base_url=base_url,
+        api_key=api_key,
+        timeout=settings.llm_timeout_seconds,
         max_retries=0,
     )
 
@@ -45,7 +51,7 @@ def _completion_content(client: OpenAI, question: str, category_names: Sequence[
     settings = get_settings()
     reminder = "\n上一次输出未通过 JSON 或字段校验，请只返回符合要求的 JSON。" if retry else ""
     response = client.chat.completions.create(
-        model=settings.ollama_model,
+        model=settings.resolved_llm_model,
         temperature=0,
         response_format={"type": "json_object"},
         messages=[
