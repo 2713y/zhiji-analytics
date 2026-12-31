@@ -15,11 +15,10 @@ env:
   # 容器/CI 里 127.0.0.1 不应走代理，否则 TestClient 与本地健康检查会被代理劫持
   # 注意：GitHub 的 env 名大小写不敏感，NO_PROXY 与 no_proxy 不能同时出现（否则整个 workflow 解析失败）
   NO_PROXY: 127.0.0.1,localhost
-  ZHIJI_DATABASE_URL: sqlite+pysqlite:///./ci.db
-  ZHIJI_QR_SECRET: ci-qr-secret-0123456789abcdef0123456789
-  ZHIJI_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789
-  ZHIJI_ADMIN_RESET_TOKEN: ci-admin-token
   PYTHONUNBUFFERED: "1"
+# 注意：测试用密钥不放在 workflow 级 env 里。conftest.py 用 setdefault 注入 pytest 专用值，
+# 若这里预设了同名变量会把它们顶掉，导致二维码签名与管理员令牌用例在 CI 上失败。
+# 需要凭据的步骤（迁移、压测冒烟）在自己的 env 里就地声明。
 
 jobs:
   backend:
@@ -43,12 +42,18 @@ jobs:
         run: uv run --no-sync pytest -q
 
       - name: Alembic 迁移可执行
+        env:
+          ZHIJI_DATABASE_URL: sqlite+pysqlite:///./migrate.db
+          ZHIJI_QR_SECRET: ci-migration-qr-secret-0123456789abcdef
         run: |
           rm -f migrate.db
-          ZHIJI_DATABASE_URL="sqlite+pysqlite:///./migrate.db" uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic upgrade head
           uv run --no-sync python -c "import sqlalchemy as sa, os; e=sa.create_engine('sqlite+pysqlite:///./migrate.db'); print(sorted(sa.inspect(e).get_table_names()))"
 
       - name: 压测脚本冒烟（1/4 线程，验证脚本可复现）
+        env:
+          ZHIJI_DATABASE_URL: sqlite+pysqlite:///./smoke.db
+          ZHIJI_QR_SECRET: ci-benchmark-qr-secret-0123456789abcdef
         run: |
           uv run --no-sync python backend/scripts/benchmark_concurrency.py \
             --workers 1,4 --events 5 --out /tmp/BENCHMARK.smoke.md
