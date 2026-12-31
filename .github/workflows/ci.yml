@@ -13,8 +13,8 @@ concurrency:
 
 env:
   # 容器/CI 里 127.0.0.1 不应走代理，否则 TestClient 与本地健康检查会被代理劫持
+  # 注意：GitHub 的 env 名大小写不敏感，NO_PROXY 与 no_proxy 不能同时出现（否则整个 workflow 解析失败）
   NO_PROXY: 127.0.0.1,localhost
-  no_proxy: 127.0.0.1,localhost
   ZHIJI_DATABASE_URL: sqlite+pysqlite:///./ci.db
   ZHIJI_QR_SECRET: ci-qr-secret-0123456789abcdef0123456789
   ZHIJI_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789
