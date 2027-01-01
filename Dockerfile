@@ -55,8 +55,11 @@ COPY --from=frontend /build/dist ./frontend/dist
 COPY zhiji-data-v1 ./zhiji-data-v1
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
+# /data 必须先是 appuser 的目录：命名卷首次创建时会把镜像里该路径的属主带过去，
+# 否则卷根目录归 root，非 root 进程写 SQLite 会报 OperationalError（unable to open database file）。
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
-    && chown -R appuser:appuser /app \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /app /data \
     && chmod +x /usr/local/bin/entrypoint.sh
 USER appuser
 

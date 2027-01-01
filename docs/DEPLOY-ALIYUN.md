@@ -248,3 +248,5 @@ docker compose ps                 # 再次确认 healthy
 | 看板全 0 | 种子数据只灌到 2026-06-30，看板按「最新业务日」锚定；`docker compose exec app python -c "import sqlite3;print(sqlite3.connect('/data/zhiji.db').execute('select max(rental_time) from rental_orders').fetchone())"` |
 | 内存吃满被 OOM | 确认 `ZHIJI_WORKERS=1`、`mem_limit: 512m` 生效；`docker stats` 看实际占用 |
 | 忘管理员口令 | 用 `.env` 里的 `ZHIJI_ADMIN_RESET_TOKEN` 调 `POST /api/v1/auth/admin/reset-password` |
+| 日志刷 `数据库未就绪（第 N 次）：OperationalError` | 命名卷 `/data` 属主是 root，容器里跑的是 uid 10001 的 appuser，写不了 SQLite。镜像已 `chown /data`；若用的是旧镜像建的卷，执行 `docker run --rm -v zhiji_zhiji-data:/data alpine:3 chown -R 10001:10001 /data` 后 `docker compose restart app` |
+| 启动报 `error parsing value for field "cors_origins"` | `.env` 里 `ZHIJI_CORS_ORIGINS` 少了双引号或不是合法 JSON，写成 `ZHIJI_CORS_ORIGINS=["http://<公网IP>"]`；同域反代其实可以不设，留空走 compose 默认值 |
