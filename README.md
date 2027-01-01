@@ -144,11 +144,16 @@ docker compose logs -f app
 uv run pytest -q                                   # 156 passed
 uv run pytest --cov=backend/app -q                 # 覆盖率 89%
 uv run python backend/scripts/benchmark_concurrency.py --out docs/BENCHMARK.md
+node scripts/smoke_browser.mjs --base http://127.0.0.1:8000   # 无头浏览器冒烟
 ```
 
 压测脚本自建临时 SQLite 库、用冻结导入器灌满 163,938 行真实数据，依次测：
 分析查询冷/L1/L2 延迟（median/p95/p99）、1/4/8/16 线程并发扫码写入、以及「同一件服装被并发抢扫」的热点行竞争，
 并给出 `legacy`（旧加锁顺序 + 延迟事务）/ `baseline`（只修数据库层）/ `current` 三档对照，把“锁顺序”与“事务隔离”两个变量分开验证。
+
+`scripts/smoke_browser.mjs` 用本机 Chrome 的无头模式（零依赖，走 CDP）逐页打开六个路由，
+采集控制台错误、未捕获异常、4xx/5xx 与失败请求，并把 1440×900 截图写到 `docs/screenshots/`；
+任何一页出现错误即退出码 1。最近一次运行：6 页全部通过，控制台错误 0 条、失败请求 0 条。
 
 ## CI
 
