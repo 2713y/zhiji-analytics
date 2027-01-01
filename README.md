@@ -113,6 +113,9 @@ npm run dev        # http://127.0.0.1:5173，Vite 代理 /api 到 8000
 
 Windows 上也可用 `./start-windows.ps1 -DatabaseUrl "mysql+pymysql://..."` 一键构建前端并起服务。
 
+只想在本机看一眼、不想碰 MySQL 和手工导数据时，Windows 上双击 `start-local.cmd`（或 `powershell -File ./start-local.ps1`）即可：脚本自动建表、首次启动导入 16.4 万行种子、复用已有前端构建，启动成功后自动打开 `http://127.0.0.1:8000`。
+可用 `-Port 8100` 换端口、`-Rebuild` 强制重建前端、`-ReplaceData` 重置演示数据；QR/JWT 等密钥使用固定开发值，请勿带到公网。
+
 ## 三分钟无域名上线（2G/4G 国内云服务器）
 
 不需要域名、不需要 HTTPS、不需要 GPU，一台 `http://<公网IP>:8000` 的机器即可对外演示：
