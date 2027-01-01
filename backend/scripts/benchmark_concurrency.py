@@ -97,13 +97,20 @@ class Samples:
 
     def stats(self) -> dict[str, float]:
         if not self.values:
-            return {"runs": 0, "median_ms": float("nan"), "p95_ms": float("nan")}
+            return {
+                "runs": 0,
+                "median_ms": float("nan"),
+                "p95_ms": float("nan"),
+                "p99_ms": float("nan"),
+            }
         ordered = sorted(self.values)
-        index = max(0, int(round(0.95 * (len(ordered) - 1))))
+        p95 = max(0, int(round(0.95 * (len(ordered) - 1))))
+        p99 = max(0, int(round(0.99 * (len(ordered) - 1))))
         return {
             "runs": len(ordered),
             "median_ms": statistics.median(ordered),
-            "p95_ms": ordered[index],
+            "p95_ms": ordered[p95],
+            "p99_ms": ordered[p99],
             "min_ms": ordered[0],
             "max_ms": ordered[-1],
         }
@@ -645,19 +652,25 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append("## 2. 分析查询延迟（冷 / L1 / L2）\n")
     lines.append(
         "冷路径 = 清空 L1 与 L2 后完整构建；L1 = 进程内弱引用缓存命中；"
-        "L2 = 二级缓存命中后 `model_validate` 重建。单位毫秒，除 L1 取 200 次中位数外均为 5 次采样。\n"
+        "L2 = 二级缓存命中后 `model_validate` 重建。单位毫秒；L1 取 200 次采样，其余 5 次；"
+        "QPS 由 L1 命中中位数换算（1000 / median）。\n"
     )
-    lines.append("| 查询 | 冷路径 median | 冷路径 p95 | L1 median | L2 median | 冷→L1 提速 |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
+    lines.append(
+        "| 查询 | 冷 median | 冷 p95 | 冷 p99 | L1 median | L1 p99 | L1 QPS | L2 median | L2 p99 | 冷→L1 提速 |"
+    )
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for name, entry in payload["analytics"]["queries"].items():
         cold = entry["cold"]
         l1 = entry["l1"]
         l2 = entry["l2"]
         speedup = cold["median_ms"] / l1["median_ms"] if l1["median_ms"] else float("inf")
+        qps = 1000.0 / l1["median_ms"] if l1["median_ms"] else float("inf")
         l2_cell = fmt(l2["median_ms"]) if l2 else "—"
+        l2_p99 = fmt(l2["p99_ms"]) if l2 else "—"
         lines.append(
-            f"| `{name}` | {fmt(cold['median_ms'])} | {fmt(cold['p95_ms'])} | "
-            f"{fmt(l1['median_ms'])} | {l2_cell} | {speedup:.0f}× |"
+            f"| `{name}` | {fmt(cold['median_ms'])} | {fmt(cold['p95_ms'])} | {fmt(cold['p99_ms'])} | "
+            f"{fmt(l1['median_ms'])} | {fmt(l1['p99_ms'])} | {qps:,.0f} | "
+            f"{l2_cell} | {l2_p99} | {speedup:.0f}× |"
         )
     lines.append("")
     l2_stats = payload["analytics"].get("l2")
@@ -671,8 +684,10 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(
         "每件服装只扫一次 STOCK_IN（`workers × events` 件独立服装），验证「全部成功 + 版本号/事件表/服装状态三方一致」。\n"
     )
-    lines.append("| 线程 | 事件/线程 | 成功 | 冲突 | 失败 | 吞吐(成功/s) | p50 ms | p95 ms | 版本一致 |")
-    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    lines.append(
+        "| 线程 | 事件/线程 | 成功 | 冲突 | 失败 | 吞吐(成功/s) | p50 ms | p95 ms | p99 ms | 版本一致 |"
+    )
+    lines.append("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for entry in payload["writes"]["current"]:
         consistency = entry["consistency"]
         ok_mark = "✅" if (
@@ -683,7 +698,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         lines.append(
             f"| {entry['workers']} | {entry['events_per_worker']} | {entry['ok']} | "
             f"{entry['conflicts']} | {entry['errors']} | {entry['throughput_per_s']:.1f} | "
-            f"{fmt(entry['median_ms'])} | {fmt(entry['p95_ms'])} | {ok_mark} |"
+            f"{fmt(entry['median_ms'])} | {fmt(entry['p95_ms'])} | {fmt(entry['p99_ms'])} | {ok_mark} |"
         )
     lines.append("")
 
@@ -691,7 +706,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
     lines.append(
         f"热点行（同一件服装 {hot['workers']} 线程同时入库）：成功 {hot['ok']} 次、"
         f"409 冲突 {hot['conflicts']} 次、5xx/异常 {hot['errors']} 次，"
-        f"p95 {fmt(hot['p95_ms'])} ms。\n"
+        f"p95 {fmt(hot['p95_ms'])} ms，p99 {fmt(hot['p99_ms'])} ms。\n"
     )
 
     lines.append("## 4. 修复前后对照\n")
@@ -709,9 +724,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "竞态只在同一行被并发写时暴露（见 4.2）。\n"
     )
     lines.append(
-        "| 实现 | 线程 | 成功 | 冲突 | 失败 | 吞吐(成功/s) | p50 ms | p95 ms | 版本一致 |"
+        "| 实现 | 线程 | 成功 | 冲突 | 失败 | 吞吐(成功/s) | p50 ms | p95 ms | p99 ms | 版本一致 |"
     )
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for label in ("legacy", "baseline", "current"):
         for entry in payload["writes"][label]:
             consistency = entry["consistency"]
@@ -723,7 +738,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             lines.append(
                 f"| `{label}` | {entry['workers']} | {entry['ok']} | {entry['conflicts']} | "
                 f"{entry['errors']} | {entry['throughput_per_s']:.1f} | {fmt(entry['median_ms'])} | "
-                f"{fmt(entry['p95_ms'])} | {ok_mark} |"
+                f"{fmt(entry['p95_ms'])} | {fmt(entry['p99_ms'])} | {ok_mark} |"
             )
     lines.append("")
     lines.append("### 4.2 热点行竞争（同一件 PENDING 服装 8 线程同时 STOCK_IN）\n")
@@ -731,13 +746,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "一件 PENDING 服装只允许一次 STOCK_IN 成功，`成功次数 - 1` 即越权状态迁移次数。"
         "`baseline` 只修数据库层，用来把「锁顺序」与「事务隔离」两个变量分开。\n"
     )
-    lines.append("| 实现 | 成功次数 | 越权迁移 | 409 冲突 | 异常 | p50 ms | p95 ms |")
-    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    lines.append("| 实现 | 成功次数 | 越权迁移 | 409 冲突 | 异常 | p50 ms | p95 ms | p99 ms |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for label in ("legacy", "baseline", "current"):
         row = payload["writes"]["hot"][label]
         lines.append(
             f"| `{label}` | {row['ok']} | **{row['illegal_transitions']}** | "
-            f"{row['conflicts']} | {row['errors']} | {fmt(row['median_ms'])} | {fmt(row['p95_ms'])} |"
+            f"{row['conflicts']} | {row['errors']} | {fmt(row['median_ms'])} | "
+            f"{fmt(row['p95_ms'])} | {fmt(row['p99_ms'])} |"
         )
     lines.append("")
     lines.append(payload["verdict"])
