@@ -1,6 +1,7 @@
 # 低内存部署编排：应用容器 512 MiB、Redis 96 MiB，总计约 0.6 GiB 上限。
-# 默认使用内置 SQLite（挂载 zhiji-data 卷），无需外部数据库即可 docker compose up。
-# 如需 MySQL：设置 ZHIJI_DATABASE_URL=mysql+pymysql://...@mysql:3306/zhiji 并自行加 mysql 服务。
+# 默认使用内置 SQLite（挂载 zhiji-data 卷），无需外部数据库即可 `docker compose up -d`。
+# 需要 MySQL 时用 profile 打开：`docker compose --profile mysql up -d`，并把
+# ZHIJI_DATABASE_URL 覆盖成 mysql+pymysql://zhiji:zhiji@mysql:3306/zhiji?charset=utf8mb4
 name: zhiji
 
 services:
@@ -10,7 +11,7 @@ services:
       dockerfile: Dockerfile
     image: zhiji-analytics:local
     ports:
-      - "${ZHIJI_PORT:-8000}:8000"
+      - "${ZHIJI_PUBLIC_PORT:-8000}:8000"
     environment:
       # 8 个低内存旋钮：限制 glibc arena、科学计算线程数与 Python 缓冲
       MALLOC_ARENA_MAX: "2"
@@ -32,6 +33,10 @@ services:
       ZHIJI_SEED_DATA_DIR: /app/zhiji-data-v1/generated_data
       ZHIJI_FRONTEND_DIST: frontend/dist
       ZHIJI_CORS_ORIGINS: '${ZHIJI_CORS_ORIGINS:-["http://127.0.0.1:5173","http://localhost:5173"]}'
+      # 2G 机器保持 1 worker；4G 机器可调到 2 提升并发（每个 worker 约 120 MiB）
+      ZHIJI_WORKERS: ${ZHIJI_WORKERS:-1}
+      ZHIJI_LIMIT_CONCURRENCY: ${ZHIJI_LIMIT_CONCURRENCY:-64}
+      ZHIJI_SEED_ON_BOOT: ${ZHIJI_SEED_ON_BOOT:-1}
     volumes:
       - zhiji-data:/data
     depends_on:
@@ -78,5 +83,34 @@ services:
       timeout: 3s
       retries: 5
 
+  # 可选 MySQL：只有显式 --profile mysql 时才启动，避免 2G 机器被迫多付几百 MiB
+  mysql:
+    image: mysql:8.0
+    profiles: ["mysql"]
+    command:
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=100
+      - --performance-schema=OFF
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ZHIJI_MYSQL_ROOT_PASSWORD:-zhiji-root}
+      MYSQL_DATABASE: ${ZHIJI_MYSQL_DATABASE:-zhiji}
+      MYSQL_USER: ${ZHIJI_MYSQL_USER:-zhiji}
+      MYSQL_PASSWORD: ${ZHIJI_MYSQL_PASSWORD:-zhiji}
+    volumes:
+      - zhiji-mysql:/var/lib/mysql
+    mem_limit: 640m
+    memswap_limit: 640m
+    cpus: 1.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p$${ZHIJI_MYSQL_ROOT_PASSWORD:-zhiji-root}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
 volumes:
   zhiji-data:
+  zhiji-mysql:

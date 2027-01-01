@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---------- 前端构建 ----------
-FROM node:20-alpine AS frontend
+FROM node:22-alpine AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -47,9 +47,11 @@ RUN uv sync --frozen --no-dev
 
 COPY --from=frontend /build/dist ./frontend/dist
 COPY zhiji-data-v1 ./zhiji-data-v1
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin appuser \
-    && chown -R appuser:appuser /app
+    && chown -R appuser:appuser /app \
+    && chmod +x /usr/local/bin/entrypoint.sh
 USER appuser
 
 EXPOSE 8000
@@ -57,11 +59,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else 1)"
 
-# 单 worker + 并发上限：容器内存上限内可控，SQLite 写锁也不需要多进程争抢
-CMD ["uvicorn", "backend.app.main:app", \
-     "--host", "0.0.0.0", \
-     "--port", "8000", \
-     "--workers", "1", \
-     "--limit-concurrency", "64", \
-     "--timeout-keep-alive", "30", \
-     "--no-server-header"]
+# 启动流程见 docker/entrypoint.sh：等库 -> alembic 迁移 -> 空库才导种子 -> uvicorn
+# worker 数 / 并发上限用 ZHIJI_WORKERS、ZHIJI_LIMIT_CONCURRENCY 覆盖（2G 机器默认 1 worker）
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
