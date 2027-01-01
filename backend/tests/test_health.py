@@ -65,8 +65,20 @@ def test_health_database_failure(client: TestClient, tmp_path: Path) -> None:
     assert "unable to open database file" in body["details"]["reason"]
 
 
-def test_openapi_is_available(client: TestClient) -> None:
-    response = client.get("/openapi.json")
+def test_api_docs_are_disabled_by_default(client: TestClient) -> None:
+    """公网默认不暴露接口文档；需要时用 ZHIJI_ENABLE_DOCS=true 打开。"""
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
+
+
+def test_create_app_can_enable_docs() -> None:
+    """打开开关后 /openapi.json 恢复可用（不依赖进程级 settings）。"""
+    from backend.app.main import create_app
+
+    app = create_app(enable_docs=True)
+    with TestClient(app) as docs_client:
+        response = docs_client.get("/openapi.json")
 
     assert response.status_code == 200
     assert "/api/v1/health" in response.json()["paths"]
+

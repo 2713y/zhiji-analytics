@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, ge=1, le=65535)
     ssl_certfile: str | None = None
     ssl_keyfile: str | None = None
+    # 接口文档默认关闭：公网部署不暴露 /docs、/redoc、/openapi.json。
+    # 本地调试时设 ZHIJI_ENABLE_DOCS=true 打开。
+    enable_docs: bool = False
 
     @property
     def resolved_jwt_secret(self) -> str:

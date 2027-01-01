@@ -1,4 +1,4 @@
-# 织机 · 演出服装租赁数据分析平台
+﻿# 织机 · 演出服装租赁数据分析平台
 
 面向演出服装租赁门店的一体化后台：**扫码入库/出库**、订单与库存联动、经营看板、以及带沙盒隔离的 LLM 数据助手。
 后端 FastAPI + SQLAlchemy 2.0，前端 Vue 3 + Element Plus + ECharts；生产形态是单容器（前后端同源）+ Redis 缓存/限流，为 2G/4G 国内学生机设计。
@@ -53,12 +53,15 @@ backend/app
   services/     # 业务服务：scan / mutations / orders / garments / analytics / sandbox …
   schemas/      # Pydantic 请求响应模型
 backend/scripts # benchmark_concurrency.py 压测脚本
-backend/tests   # pytest 用例（156 passed，覆盖率 89%）
+backend/tests   # pytest 用例（161 passed，覆盖率 89%）
 frontend/src    # Vue 3 应用（views / api / composables / stores）
 migrations      # Alembic 迁移（alembic upgrade head）
 docker/         # entrypoint.sh：等库 -> 迁移 -> 空库才导种子 -> 启 uvicorn
+scripts/        # backup.sh / restore.sh / healthcheck.sh / smoke_browser.mjs
 zhiji-data-v1   # 163,938 行冻结数据集（CSV + JSON）
 docs/BENCHMARK.md
+docs/DEPLOY-ALIYUN.md  # 阿里云香港部署手册（免备案 + HTTPS + 备份 + 监控）
+docs/SECURITY-AUDIT.md # 依赖安全审计报告（OSV 真扫，含残余风险判断）
 deploy-cn.sh    # 国内低配服务器三分钟上线脚本
 ```
 
@@ -139,14 +142,18 @@ docker compose logs -f app
 - 默认 SQLite 落在 `zhiji-data` 卷；换 MySQL：`docker compose --profile mysql up -d`，并把 `ZHIJI_DATABASE_URL` 指到 `mysql:3306`（`--innodb-buffer-pool-size=256M --max-connections=100`）。
 - 容器启动流程见 [docker/entrypoint.sh](docker/entrypoint.sh)：等库 → `alembic upgrade head` → **空库才导入**种子数据（重启不会重复灌）→ 起 uvicorn。
 - 低内存措施：`MALLOC_ARENA_MAX=2`、`OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`、默认 1 worker（`ZHIJI_WORKERS=2` 可开双 worker，约多 120 MiB）、`--limit-concurrency 64`、前端静态资源后端同源托管。
-- 云厂商安全组需放行 8000；无域名时手机浏览器可能禁用摄像头，扫码页提供「上传二维码图片」兜底。
+- 云厂商安全组只需放行 **22/80/443**；套 Nginx 时把 `ZHIJI_PUBLIC_PORT` 写成 `127.0.0.1:8000`，不要让 8000 直接对公网开放。
+- 公网部署默认关闭接口文档（`/docs`、`/redoc`、`/openapi.json` 全部 404），本地调试再设 `ZHIJI_ENABLE_DOCS=true`。
+- 无域名时手机浏览器会禁用摄像头，扫码页提供「上传二维码图片」兜底；要真正用摄像头扫码，按 [docs/DEPLOY-ALIYUN.md](docs/DEPLOY-ALIYUN.md) 在中国香港地域绑定域名并签免费 HTTPS 证书。
+- 运维脚本：`./scripts/backup.sh`（SQLite 在线备份 / MySQL `mysqldump`，自动清理 7 天前）、`./scripts/restore.sh <备份文件>`、`BASE_URL=https://… ./scripts/healthcheck.sh`（存活拨测，可直接挂云监控）。
 
 ## 测试与压测
 
 ```bash
-uv run pytest -q                                   # 156 passed
+uv run pytest -q                                   # 161 passed
 uv run pytest --cov=backend/app -q                 # 覆盖率 89%
 uv run python backend/scripts/benchmark_concurrency.py --out docs/BENCHMARK.md
+uv run --no-sync python -m backend.scripts.dependency_audit  # 依赖漏洞扫描（OSV）
 node scripts/smoke_browser.mjs --base http://127.0.0.1:8000   # 无头浏览器冒烟
 ```
 
@@ -184,8 +191,12 @@ CI 统一注入 `NO_PROXY=127.0.0.1,localhost`，避免本地回环请求被宿�
 | `ZHIJI_LLM_BASE_URL` / `_API_KEY` / `_MODEL` | 空 | OpenAI 兼容端点；留空回退 Ollama → 规则引擎 |
 | `ZHIJI_LLM_DAILY_QUOTA` | 300 | LLM 每日调用配额 |
 | `ZHIJI_CACHE_TTL_SECONDS` | 600 | L2 缓存 TTL |
+| `ZHIJI_ENABLE_DOCS` | `false` | 公网默认关闭 `/docs`、`/redoc`、`/openapi.json` |
+| `ZHIJI_SANDBOX_AUTO_RESET_HOURS` | 6 | 演示环境定期把沙盒重置回种子，正式使用设 0 |
+| `ZHIJI_PUBLIC_PORT` | 8000 | 宿主机端口；套 Nginx 时写 `127.0.0.1:8000` |
 | `ZHIJI_FRONTEND_DIST` | 空 | 填入 `frontend/dist` 即由后端托管前端 |
 | `ZHIJI_WORKERS` / `ZHIJI_LIMIT_CONCURRENCY` | 1 / 64 | 容器内 uvicorn worker 数与并发上限 |
+| `TZ` | `Asia/Shanghai` | 容器时区（镜像内已装 tzdata） |
 
 完整清单见 `.env.example`。
 

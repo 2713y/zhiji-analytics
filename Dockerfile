@@ -11,6 +11,11 @@ RUN npm run build
 # ---------- 运行时 ----------
 FROM python:3.12-slim AS runtime
 
+# 时区数据：TZ=Asia/Shanghai 时 glibc 需要 /usr/share/zoneinfo，slim 镜像默认不带
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
 # 低内存相关的进程级旋钮：
 # - MALLOC_ARENA_MAX / MALLOC_TRIM_THRESHOLD_ 抑制 glibc 多 arena 造成的 RSS 虚高；
 # - 科学计算库默认按 CPU 核数开线程，容器里只留 1 个线程，避免线程栈与副本放大内存。
@@ -30,7 +35,8 @@ ENV PYTHONUNBUFFERED=1 \
     NUMEXPR_NUM_THREADS=1 \
     ZHIJI_FRONTEND_DIST=frontend/dist \
     ZHIJI_HOST=0.0.0.0 \
-    ZHIJI_PORT=8000
+    ZHIJI_PORT=8000 \
+    TZ=Asia/Shanghai
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.29 /uv /uvx /bin/
 
@@ -56,8 +62,8 @@ USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else 1)"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "import os,ssl,sys,urllib.request; s='https' if os.environ.get('ZHIJI_SSL_CERTFILE') else 'http'; c=ssl._create_unverified_context() if s=='https' else None; sys.exit(0 if urllib.request.urlopen(s+'://127.0.0.1:8000/api/v1/health', timeout=3, context=c).status == 200 else 1)"
 
 # 启动流程见 docker/entrypoint.sh：等库 -> alembic 迁移 -> 空库才导种子 -> uvicorn
 # worker 数 / 并发上限用 ZHIJI_WORKERS、ZHIJI_LIMIT_CONCURRENCY 覆盖（2G 机器默认 1 worker）

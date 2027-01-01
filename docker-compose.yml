@@ -2,6 +2,9 @@
 # 默认使用内置 SQLite（挂载 zhiji-data 卷），无需外部数据库即可 `docker compose up -d`。
 # 需要 MySQL 时用 profile 打开：`docker compose --profile mysql up -d`，并把
 # ZHIJI_DATABASE_URL 覆盖成 mysql+pymysql://zhiji:zhiji@mysql:3306/zhiji?charset=utf8mb4
+#
+# 单实例部署：Alembic 迁移在容器入口串行执行，横向扩容前需先拆出独立迁移任务；
+# SQLite 为单写者，保持 ZHIJI_WORKERS=1；要更高并发请切 MySQL 再调 workers。
 name: zhiji
 
 services:
@@ -21,6 +24,7 @@ services:
       MKL_NUM_THREADS: "1"
       NUMEXPR_NUM_THREADS: "1"
       PYTHONUNBUFFERED: "1"
+      TZ: ${TZ:-Asia/Shanghai}
       # 应用配置：均可用根目录 .env 覆盖
       ZHIJI_DATABASE_URL: ${ZHIJI_DATABASE_URL:-sqlite+pysqlite:////data/zhiji.db}
       ZHIJI_QR_SECRET: ${ZHIJI_QR_SECRET:-local-dev-qr-secret-change-me-before-exposing}
@@ -28,17 +32,25 @@ services:
       ZHIJI_ADMIN_RESET_TOKEN: ${ZHIJI_ADMIN_RESET_TOKEN:-local-dev-admin-reset-token}
       ZHIJI_REDIS_URL: ${ZHIJI_REDIS_URL:-redis://redis:6379/0}
       ZHIJI_AUTH_ENFORCE_WRITES: ${ZHIJI_AUTH_ENFORCE_WRITES:-true}
-      ZHIJI_SANDBOX_AUTO_RESET_HOURS: ${ZHIJI_SANDBOX_AUTO_RESET_HOURS:-0}
+      # 演示环境默认 6 小时把沙盒数据重置回种子，避免演示中被改乱；正式使用设 0 关闭
+      ZHIJI_SANDBOX_AUTO_RESET_HOURS: ${ZHIJI_SANDBOX_AUTO_RESET_HOURS:-6}
       ZHIJI_LLM_DAILY_QUOTA: ${ZHIJI_LLM_DAILY_QUOTA:-300}
       ZHIJI_SEED_DATA_DIR: /app/zhiji-data-v1/generated_data
       ZHIJI_FRONTEND_DIST: frontend/dist
+      # 公网不暴露 /docs、/redoc、/openapi.json
+      ZHIJI_ENABLE_DOCS: ${ZHIJI_ENABLE_DOCS:-false}
       ZHIJI_CORS_ORIGINS: '${ZHIJI_CORS_ORIGINS:-["http://127.0.0.1:5173","http://localhost:5173"]}'
       # 2G 机器保持 1 worker；4G 机器可调到 2 提升并发（每个 worker 约 120 MiB）
       ZHIJI_WORKERS: ${ZHIJI_WORKERS:-1}
       ZHIJI_LIMIT_CONCURRENCY: ${ZHIJI_LIMIT_CONCURRENCY:-64}
       ZHIJI_SEED_ON_BOOT: ${ZHIJI_SEED_ON_BOOT:-1}
+      # 不套 Nginx 时让 uvicorn 直接终止 TLS；需同时挂载证书目录（见下方注释）
+      ZHIJI_SSL_CERTFILE: ${ZHIJI_SSL_CERTFILE:-}
+      ZHIJI_SSL_KEYFILE: ${ZHIJI_SSL_KEYFILE:-}
     volumes:
       - zhiji-data:/data
+      # HTTPS 直连时把证书目录挂进来（只读），例如 Let's Encrypt 的 live 目录
+      # - /etc/letsencrypt/live/zhiji.example.com:/etc/zhiji/certs:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -48,15 +60,23 @@ services:
     cpus: 1.0
     pids_limit: 256
     restart: unless-stopped
+    # 日志轮转：避免 json-file 把系统盘写满
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else 1)"
+        # 直连 TLS 时探针也要走 https（自签/证书链校验交给外部探活，这里只看进程是否活着）
+        - "import os,ssl,sys,urllib.request; s='https' if os.environ.get('ZHIJI_SSL_CERTFILE') else 'http'; c=ssl._create_unverified_context() if s=='https' else None; sys.exit(0 if urllib.request.urlopen(s+'://127.0.0.1:8000/api/v1/health', timeout=3, context=c).status == 200 else 1)"
       interval: 30s
       timeout: 5s
-      start_period: 30s
+      # 2C2G 机器首次启动要迁移 + 灌 16.4 万行，留足冷启动时间
+      start_period: 60s
       retries: 3
 
   redis:
@@ -77,6 +97,11 @@ services:
     cpus: 0.5
     pids_limit: 64
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -104,6 +129,11 @@ services:
     memswap_limit: 640m
     cpus: 1.0
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       # 用容器内的 MYSQL_ROOT_PASSWORD 变量，避免 .env 覆盖后只有一条路径生效
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]

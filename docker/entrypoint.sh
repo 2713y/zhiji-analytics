@@ -69,10 +69,25 @@ fi
 
 # 4) 启动应用：worker 数与并发上限都可覆盖，默认按「低内存单机」取值
 echo "[entrypoint] 启动 uvicorn：workers=${ZHIJI_WORKERS} 并发上限=${ZHIJI_LIMIT_CONCURRENCY}"
-exec uvicorn backend.app.main:app \
-    --host "${ZHIJI_HOST}" \
-    --port "${ZHIJI_PORT}" \
-    --workers "${ZHIJI_WORKERS}" \
-    --limit-concurrency "${ZHIJI_LIMIT_CONCURRENCY}" \
-    --timeout-keep-alive "${ZHIJI_TIMEOUT_KEEP_ALIVE}" \
-    --no-server-header
+
+# 不套 Nginx 时可直接让 uvicorn 终止 TLS（ZHIJI_SSL_CERTFILE/KEYFILE，需把证书挂进容器）
+if [ -n "${ZHIJI_SSL_CERTFILE:-}" ] && [ -n "${ZHIJI_SSL_KEYFILE:-}" ]; then
+    echo "[entrypoint] 启用 HTTPS 直连：${ZHIJI_SSL_CERTFILE}"
+    exec uvicorn backend.app.main:app \
+        --host "${ZHIJI_HOST}" \
+        --port "${ZHIJI_PORT}" \
+        --workers "${ZHIJI_WORKERS}" \
+        --limit-concurrency "${ZHIJI_LIMIT_CONCURRENCY}" \
+        --timeout-keep-alive "${ZHIJI_TIMEOUT_KEEP_ALIVE}" \
+        --ssl-certfile "${ZHIJI_SSL_CERTFILE}" \
+        --ssl-keyfile "${ZHIJI_SSL_KEYFILE}" \
+        --no-server-header
+else
+    exec uvicorn backend.app.main:app \
+        --host "${ZHIJI_HOST}" \
+        --port "${ZHIJI_PORT}" \
+        --workers "${ZHIJI_WORKERS}" \
+        --limit-concurrency "${ZHIJI_LIMIT_CONCURRENCY}" \
+        --timeout-keep-alive "${ZHIJI_TIMEOUT_KEEP_ALIVE}" \
+        --no-server-header
+fi

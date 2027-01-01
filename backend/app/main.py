@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.requests import Request
+from starlette.responses import Response
 
 from backend.app.api.analysis_runs import router as analysis_runs_router
 from backend.app.api.admin import router as admin_router
@@ -26,6 +28,11 @@ from backend.app.services.analysis_coordinator import AnalysisCoordinator
 from backend.app.services.sandbox import start_sandbox_scheduler, stop_sandbox_scheduler
 
 settings = get_settings()
+
+
+async def _docs_disabled(request: Request) -> Response:
+    """接口文档关闭时显式返回 404，避免被前端 SPA 兜底路由当成前端页面。"""
+    return Response(status_code=404)
 
 
 @asynccontextmanager
@@ -54,29 +61,46 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await coordinator.stop()
 
 
-app = FastAPI(title="织机 API", version="1.0.0", lifespan=lifespan)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-register_exception_handlers(app)
-app.include_router(health_router)
-app.include_router(auth_router)
-app.include_router(garments_router)
-app.include_router(orders_router)
-app.include_router(scan_router)
-app.include_router(dashboard_router)
-app.include_router(events_router)
-app.include_router(analytics_router)
-app.include_router(analysis_runs_router)
-app.include_router(assistant_router)
-app.include_router(exports_router)
-app.include_router(admin_router)
-if settings.frontend_dist is not None:
-    mount_frontend(app, settings.frontend_dist)
+def create_app(enable_docs: bool | None = None) -> FastAPI:
+    """构建应用。enable_docs 为 None 时读 settings.enable_docs（公网默认关闭）。"""
+    docs_enabled = settings.enable_docs if enable_docs is None else enable_docs
+    app = FastAPI(
+        title="织机 API",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    register_exception_handlers(app)
+    app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(garments_router)
+    app.include_router(orders_router)
+    app.include_router(scan_router)
+    app.include_router(dashboard_router)
+    app.include_router(events_router)
+    app.include_router(analytics_router)
+    app.include_router(analysis_runs_router)
+    app.include_router(assistant_router)
+    app.include_router(exports_router)
+    app.include_router(admin_router)
+    if not docs_enabled:
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            app.add_route(path, _docs_disabled, include_in_schema=False, methods=["GET"])
+    if settings.frontend_dist is not None:
+        mount_frontend(app, settings.frontend_dist)
+    return app
+
+
+app = create_app()
 
 
 def run() -> None:
