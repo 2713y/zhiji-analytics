@@ -37,6 +37,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import("@/views/ScanView.vue"),
     meta: { title: "手机扫码", mobileStandalone: true },
   },
+  {
+    // 旧链接或手输地址（如 /dashboard）不再渲染空白壳，直接回到驾驶舱
+    path: "/:pathMatch(.*)*",
+    redirect: "/",
+  },
 ]
 
 const router = createRouter({
