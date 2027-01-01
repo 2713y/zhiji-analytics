@@ -105,7 +105,8 @@ services:
     cpus: 1.0
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p$${ZHIJI_MYSQL_ROOT_PASSWORD:-zhiji-root}"]
+      # 用容器内的 MYSQL_ROOT_PASSWORD 变量，避免 .env 覆盖后只有一条路径生效
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
