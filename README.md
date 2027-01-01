@@ -1,35 +1,77 @@
 # 织机 · 演出服装租赁数据分析平台
 
 面向演出服装租赁门店的一体化后台：**扫码入库/出库**、订单与库存联动、经营看板、以及带沙盒隔离的 LLM 数据助手。
-后端 FastAPI + SQLAlchemy 2.0，前端 Vue 3 + Element Plus + ECharts，生产形态是单容器（前后端同源）+ Redis 缓存/限流。
+后端 FastAPI + SQLAlchemy 2.0，前端 Vue 3 + Element Plus + ECharts；生产形态是单容器（前后端同源）+ Redis 缓存/限流，为 2G/4G 国内学生机设计。
+
+## 架构
+
+```
+                     ┌──────────────────────────── 单个 Docker 容器（512 MiB）────────────────────────────┐
+  浏览器 ──────────► │  FastAPI (uvicorn)                                                                  │
+  (桌面 /scan 手机)   │   ├── /api/v1/scan-events   扫码事件（幂等、行锁、状态机）   staff / manager        │
+                     │   ├── /api/v1/orders        订单 + 订单项 + 库存事件，同一事务                       │
+                     │   ├── /api/v1/garments      服装档案 / 二维码标签签发                                │
+                     │   ├── /api/v1/dashboard     看板聚合（L1 进程内 + L2 Redis 两级缓存）               │
+                     │   ├── /api/v1/analytics     趋势 / 品类排行 / 地形 / 利用率                          │
+                     │   ├── /api/v1/assistant     自然语言问数（沙盒只读库 + 云端 LLM / Ollama / 规则兜底）│
+                     │   ├── /api/v1/auth          演示身份 JWT（viewer / staff / manager）                 │
+                     │   └── /api/v1/events        SSE 推送数据版本变更                                      │
+                     │  静态资源：frontend/dist（同源托管，省一套 nginx）                                   │
+                     └───────────┬──────────────────────────────────────────────┬──────────────────────────┘
+                                 │                                             │
+                        ┌────────▼────────┐                          ┌─────────▼─────────┐
+                        │ SQLite / MySQL  │                          │ Redis（可选）      │
+                        │ 16.4 万行冻结库 │                          │ L2 缓存 + 限流计数 │
+                        └─────────────────┘                          └───────────────────┘
+```
 
 ## 功能一览
 
 | 能力 | 说明 |
 | --- | --- |
-| 扫码流转 | 前端 html5-qrcode 扫服装二维码，`POST /api/v1/scan-events` 幂等落库，库存事件与服装状态在一个事务内更新 |
+| 扫码流转 | 前端 html5-qrcode 扫服装二维码（摄像头 / 上传图片 / 手动输入三通道），`POST /api/v1/scan-events` 幂等落库，库存事件与服装状态在一个事务内更新 |
 | 订单与库存 | 订单项、可用库存、状态机迁移（`PENDING → STOCK_IN → RENTED → RETURNED …`），非法迁移返回 409 |
 | 经营看板 | 汇总、趋势、品类排行、30 天地形、利用率；进程内 L1 + 版本化 L2（Redis 可选）双层缓存 |
-| LLM 助手 | 自然语言问数，走沙盒只读库；支持云端 OpenAI 兼容端点 / 本地 Ollama / 纯规则兜底，带每日配额 |
-| 身份与权限 | JWT（demo 身份切换）+ 角色（staff/manager/admin），写请求可强制鉴权 |
+| LLM 助手 | 自然语言问数，走沙盒只读库；支持云端 OpenAI 兼容端点 / 本地 Ollama / 纯规则兜底，带每日配额熔断 |
+| 身份与权限 | JWT（demo 身份一键切换）+ 角色（viewer/staff/manager/admin），写请求可强制鉴权 |
 | 通知 | SSE 推送数据版本变更，前端看板自动刷新 |
+
+## 四大后端工程亮点
+
+1. **并发写入的顺序即正确性**：所有写路径统一“事务开头先取行锁、再跑状态机校验”，`system_meta.data_version` 的递增放在事务末尾；SQLite 额外开启 `BEGIN IMMEDIATE`。压测里旧实现（先校验后加锁 + 延迟事务）在同一件服装被 8 线程抢扫时**实测出现过 2–4 次越权状态迁移**，当前实现恒为 0 次——细节与三档对照见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+2. **自增主键替代 `max(id)+1`**：服装/订单先用临时编码插入拿自增 ID，同事务内回填正式编码（`LF-000123` / `ZJ20260101000123`），并发下不会撞主键，且失败校验全部前置、不浪费自增号（既有单测的 `garment_id == 5` 断言仍然成立）。
+3. **两级缓存与按需降级**：L1 是进程内弱引用 LRU（保证 `second is first` 的对象身份断言），L2 是带 `data_version` 的 Redis 键；Redis 不可达自动降级不报错，写操作推进版本号后旧缓存自然失效。
+4. **鉴权、限流、沙盒三件套都在异常体系内**：401/403/429 一律抛 `BusinessError`，全站错误体固定为 `{code, message, details}`；LLM 每日配额耗尽时平滑降级到规则路由；管理员可凭 `X-Admin-Token` 一键把库重置回基准数据，沙盒按小时自动自愈。
 
 ## 目录结构
 
 ```
 backend/app
-  api/          # 路由：scan_events / garments / orders / dashboard / assistant / auth / admin
+  api/          # 路由：scan / garments / orders / dashboard / analytics / assistant / auth / admin / events
   core/         # 配置、数据库、缓存、限流、JWT、LLM 客户端
   importers/    # 冻结 CSV 导入器（勿改，见「红线」）
   services/     # 业务服务：scan / mutations / orders / garments / analytics / sandbox …
   schemas/      # Pydantic 请求响应模型
 backend/scripts # benchmark_concurrency.py 压测脚本
-backend/tests   # pytest 用例
+backend/tests   # pytest 用例（156 passed，覆盖率 89%）
 frontend/src    # Vue 3 应用（views / api / composables / stores）
 migrations      # Alembic 迁移（alembic upgrade head）
+docker/         # entrypoint.sh：等库 -> 迁移 -> 空库才导种子 -> 启 uvicorn
 zhiji-data-v1   # 163,938 行冻结数据集（CSV + JSON）
 docs/BENCHMARK.md
+deploy-cn.sh    # 国内低配服务器三分钟上线脚本
 ```
+
+## 实测数据（节选）
+
+完整方法与全部数字见 [docs/BENCHMARK.md](docs/BENCHMARK.md)，以下为本机实测（16.4 万行真实数据、SQLite WAL）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 分析查询冷路径 | 1.3–53 ms（重聚合接口最慢：利用率 ~53 ms、品类排行 ~34 ms） |
+| L1 命中 | 0.3–0.6 ms（≈1,800–3,300 QPS），相对冷路径提速 4–106× |
+| 并发扫码写入 | 1/4/8/16 线程全部成功，`data_version`、事件表行数、服装状态三方一致 |
+| 热点行抢扫（8 线程同扫一件） | 成功 1 次 / 409 冲突 63 次 / 5xx 0 次；旧实现出现 2–4 次越权迁移 |
 
 ## 快速开始
 
@@ -71,38 +113,53 @@ npm run dev        # http://127.0.0.1:5173，Vite 代理 /api 到 8000
 
 Windows 上也可用 `./start-windows.ps1 -DatabaseUrl "mysql+pymysql://..."` 一键构建前端并起服务。
 
+## 三分钟无域名上线（2G/4G 国内云服务器）
+
+不需要域名、不需要 HTTPS、不需要 GPU，一台 `http://<公网IP>:8000` 的机器即可对外演示：
+
+```bash
+# 服务器上（root 或 sudo）
+git clone --depth 1 https://github.com/2713y/zhiji-analytics.git
+cd zhiji-analytics
+./deploy-cn.sh
+```
+
+`deploy-cn.sh` 会：装 Docker（阿里云镜像源）→ 生成带随机密钥的 `.env` → `docker compose up -d --build`（多阶段构建，前端在 Node 22 阶段构建、运行时只有 Python）→ 健康检查 → 打印访问地址与管理令牌。
+
+手工等价步骤：
+
+```bash
+docker compose up -d --build          # app 512 MiB / 1 CPU + redis 96 MiB LRU
+docker compose logs -f app
+```
+
+- 默认 SQLite 落在 `zhiji-data` 卷；换 MySQL：`docker compose --profile mysql up -d`，并把 `ZHIJI_DATABASE_URL` 指到 `mysql:3306`（`--innodb-buffer-pool-size=256M --max-connections=100`）。
+- 容器启动流程见 [docker/entrypoint.sh](docker/entrypoint.sh)：等库 → `alembic upgrade head` → **空库才导入**种子数据（重启不会重复灌）→ 起 uvicorn。
+- 低内存措施：`MALLOC_ARENA_MAX=2`、`OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`、默认 1 worker（`ZHIJI_WORKERS=2` 可开双 worker，约多 120 MiB）、`--limit-concurrency 64`、前端静态资源后端同源托管。
+- 云厂商安全组需放行 8000；无域名时手机浏览器可能禁用摄像头，扫码页提供「上传二维码图片」兜底。
+
 ## 测试与压测
 
 ```bash
 uv run pytest -q                                   # 156 passed
+uv run pytest --cov=backend/app -q                 # 覆盖率 89%
 uv run python backend/scripts/benchmark_concurrency.py --out docs/BENCHMARK.md
 ```
 
 压测脚本自建临时 SQLite 库、用冻结导入器灌满 163,938 行真实数据，依次测：
-分析查询冷/L1/L2 延迟、1/4/8/16 线程并发扫码写入、以及「同一件服装被并发抢扫」的热点行竞争。
-结论与全部数字见 [docs/BENCHMARK.md](docs/BENCHMARK.md)，其中包含并发写冲突的**修复前后对照**：旧实现在「同一件服装被 8 线程抢扫」时稳定复现越权状态迁移（多次运行复现 2–4 次，取决于调度），当前实现恒为 0 次。
-
-## 低内存 Docker 部署
-
-```bash
-docker build -t zhiji-analytics:local .          # 多阶段：node 构建前端 → python 运行
-docker compose up -d                              # app 512MB / 1 CPU，redis 96MB LRU
-docker compose logs -f app
-```
-
-容器侧的低内存措施：`MALLOC_ARENA_MAX=2`、`OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`、uvicorn 单 worker、
-`--limit-concurrency 64`、前端静态资源由后端同源托管（省一套 nginx）、SQLite 落 `/data` 卷。
-`ZHIJI_DATABASE_URL`、`ZHIJI_REDIS_URL`、`ZHIJI_SEED_DATA_DIR` 均可在 compose 或 `.env` 中覆盖。
+分析查询冷/L1/L2 延迟（median/p95/p99）、1/4/8/16 线程并发扫码写入、以及「同一件服装被并发抢扫」的热点行竞争，
+并给出 `legacy`（旧加锁顺序 + 延迟事务）/ `baseline`（只修数据库层）/ `current` 三档对照，把“锁顺序”与“事务隔离”两个变量分开验证。
 
 ## CI
 
 `.github/workflows/ci.yml` 三个 job：
 
-1. **backend** —— `uv sync --frozen` → `pytest` → `alembic upgrade head`（SQLite）→ 压测脚本小规模冒烟；
-2. **frontend** —— Node 20 `npm ci` → `npm run build`（含 `vue-tsc` 类型检查）；
-3. **docker** —— buildx 构建镜像（不推送），用 GHA 缓存。
+1. **后端测试 + 迁移** —— `uv sync --frozen` → `pytest` → `alembic upgrade head`（SQLite）→ 压测脚本小规模冒烟；
+2. **前端类型检查 + 构建** —— Node 22 `npm ci` → `vue-tsc --noEmit` → `vite build`；
+3. **镜像构建** —— buildx 构建镜像（不推送），用 GHA 缓存。
 
-CI 环境统一注入 `NO_PROXY=127.0.0.1,localhost` 与测试用的 `ZHIJI_*` 密钥，避免本地回环请求被系统代理劫持。
+CI 统一注入 `NO_PROXY=127.0.0.1,localhost`，避免本地回环请求被宿主代理劫持；需要凭据的步骤（迁移、压测冒烟）在自己步骤内声明 `ZHIJI_*` 密钥，
+测试步骤保持干净环境，这样 `conftest.py` 注入的 pytest 专用密钥不会被顶掉。
 
 ## 主要配置项
 
@@ -120,6 +177,7 @@ CI 环境统一注入 `NO_PROXY=127.0.0.1,localhost` 与测试用的 `ZHIJI_*` �
 | `ZHIJI_LLM_DAILY_QUOTA` | 300 | LLM 每日调用配额 |
 | `ZHIJI_CACHE_TTL_SECONDS` | 600 | L2 缓存 TTL |
 | `ZHIJI_FRONTEND_DIST` | 空 | 填入 `frontend/dist` 即由后端托管前端 |
+| `ZHIJI_WORKERS` / `ZHIJI_LIMIT_CONCURRENCY` | 1 / 64 | 容器内 uvicorn worker 数与并发上限 |
 
 完整清单见 `.env.example`。
 
@@ -129,3 +187,7 @@ CI 环境统一注入 `NO_PROXY=127.0.0.1,localhost` 与测试用的 `ZHIJI_*` �
 - **保持既有单测通过**：改动业务逻辑前后都跑 `uv run pytest -q`；新增能力请补用例而不是放宽断言。
 - **代理环境**：所有本地回环调用（前端代理、健康检查、CI 冒烟）必须守住 `NO_PROXY=127.0.0.1,localhost`，否则会被系统代理拦成 502。
 - **SQLite 并发**：`backend/app/core/database.py` 把 SQLite 的写事务改为 `BEGIN IMMEDIATE`，并让业务事务在开头就拿 `system_meta.data_version` 行锁——两层缺一不可（SQLite 会静默忽略 `SELECT ... FOR UPDATE`）。改锁顺序前请先跑 `docs/BENCHMARK.md` 里的热点行场景。
+
+## 致谢
+
+界面与业务原型来自课程团队作业（织机演出服装租赁），本仓库在此基础上完成了生产化重构：并发正确性、两级缓存与限流、JWT/RBAC 与沙盒、扫码与身份切换、16.4 万行压测与单容器部署。感谢原型团队把数据模型与交互先跑通。
