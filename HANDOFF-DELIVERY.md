@@ -84,7 +84,7 @@
 - 开关 `ZHIJI_RATE_LIMIT_ENABLED`。
 
 ### 4.4 鉴权：三种演示角色 + 管理员 Header
-- `backend/app/core/auth.py`：`Role = viewer|staff|manager|admin`，`ROLE_ORDER`，`require_roles(min_role)` 依赖；`viewer` 免登录只读；staff/manager 由 `POST /api/v1/auth/demo-token` 签发 `type="demo"` 的 HS256 JWT（含 `jti`，可吊销）。
+- `backend/app/core/auth.py`：`Role = viewer|staff|manager|admin`，`ROLE_ORDER`，`require_roles(min_role)` 依赖；`viewer` 免登录只读；staff/manager 由 `POST /api/v1/auth/demo-token` 签发 `type="demo"` 的 HS256 JWT，claims 只有 `sub/role/iat/exp`，默认有效期 480 分钟（`ZHIJI_JWT_EXPIRE_MINUTES`）。**没有 jti、没有吊销名单**——要让已发 token 全部失效只能轮换 `ZHIJI_JWT_SECRET`。
 - 管理重置走 `X-Admin-Token` 与 `ZHIJI_ADMIN_RESET_TOKEN` 比对（`require_admin_token`）。
 - **没有账号密码体系**——这是演示站的设计，别误当成登录系统。
 
@@ -176,6 +176,7 @@ uv run --no-sync alembic upgrade head
 10. **压测数字来自本地 Windows 32 核**，未在 2C4G 服务器上复测（会污染演示库）。
 11. **LLM 默认走模板**：只有配了 `ZHIJI_LLM_BASE_URL`/`ZHIJI_LLM_API_KEY` 才走云端 OpenAI 兼容端点；没配时是规则模板回复，属预期行为。
 12. **域名是 sslip.io 临时域名**，证书 90 天自动续；用户已明确"不需要自有域名"。
+13. **JWT 无吊销名单**：签发后 8 小时内有效，无法逐个撤销；轮换 `ZHIJI_JWT_SECRET` 会让所有端同时掉线（演示场景可接受）。
 
 ---
 
