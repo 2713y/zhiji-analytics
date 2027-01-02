@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 from fastapi import Request
@@ -117,14 +119,67 @@ def reset_limiters() -> None:
         _LIMITERS.clear()
 
 
-def client_identity(request: Request) -> str:
-    """优先取反向代理透传的真实 IP，其次取直连地址。"""
+@lru_cache(maxsize=8)
+def _parse_trusted_networks(
+    cidrs: tuple[str, ...],
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for item in cidrs:
+        text = item.strip()
+        if not text:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
 
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    if request.client is not None and request.client.host:
-        return request.client.host
+
+def _normalize_ip(raw: str) -> str | None:
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(peer_host: str, trusted_cidrs: list[str]) -> bool:
+    try:
+        peer_ip = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    return any(
+        peer_ip in net for net in _parse_trusted_networks(tuple(trusted_cidrs))
+    )
+
+
+def client_identity(request: Request) -> str:
+    """提取客户端限流标识：仅在启用且直连方为可信反代时采信转发头。"""
+
+    peer_host = (
+        request.client.host.strip()
+        if request.client is not None and request.client.host
+        else ""
+    )
+    settings = get_settings()
+    if (
+        settings.trust_proxy_headers
+        and peer_host
+        and _is_trusted_proxy(peer_host, settings.trusted_proxy_cidrs)
+    ):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            normalized = _normalize_ip(forwarded.split(",")[0])
+            if normalized is not None:
+                return normalized
+        real_ip = _normalize_ip(request.headers.get("x-real-ip", ""))
+        if real_ip is not None:
+            return real_ip
+
+    if peer_host:
+        return _normalize_ip(peer_host) or peer_host
     return "unknown"
 
 
@@ -165,10 +220,12 @@ def llm_rate_limit(request: Request) -> None:
 
 def rate_limit_snapshot() -> dict[str, Any]:
     cache = analytics_cache()
+    settings = get_settings()
     return {
-        "enabled": get_settings().rate_limit_enabled,
-        "write_limit": get_settings().rate_limit_write_per_min,
-        "llm_limit": get_settings().rate_limit_llm_per_min,
+        "enabled": settings.rate_limit_enabled,
+        "write_limit": settings.rate_limit_write_per_min,
+        "llm_limit": settings.rate_limit_llm_per_min,
+        "trust_proxy_headers": settings.trust_proxy_headers,
         "backend": "redis" if cache.client() is not None and Redis is not None else "memory",
         "scopes": sorted({scope for scope, _ in _LIMITERS}),
     }

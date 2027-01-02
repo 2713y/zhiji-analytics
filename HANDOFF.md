@@ -6,7 +6,7 @@
 
 ## 1. 项目概况与已确认的目标方向
 
-- **仓库根目录**：`c:\Users\yrj\Documents\xwechat_files\wxid_gi54wdgn0p6m22_86fe\msg\file\2026-12\织机-源码(1)\zhiji-source`
+- **仓库根目录**：`<WORKSPACE_ROOT>/zhiji-source`
 - **架构规格书**：同目录下 [`SPEC.md`](./SPEC.md)
 - **求职升级路线**：**路线 A（面向 Python / AI 应用后端 & 测试开发实习岗位的生产级重构）**
 - **已敲定的公网与开源约束（源自用户 `/grill-me` 拍板）**：
@@ -38,7 +38,7 @@
   uv run --no-sync pytest -q
   # 输出：138 passed, 1 warning in 3.47s (0 failed)
   ```
-- **已安装 CLI**：`git`（全局已配 `user.name=2713y`, `user.email=2713727735@qq.com`, `init.defaultbranch=main`）、`uv`、`node`、`npm`。
+- **已安装 CLI**：`git`（全局已配 `user.name=2713y`, `user.email=<YOUR_GIT_EMAIL>`, `init.defaultbranch=main`）、`uv`、`node`、`npm`。
 - **缺失 CLI**：**本机未安装 `docker`**。因此 `Dockerfile`、`docker-compose.yml` 编写完需先核对语法并交由 GitHub Actions `.github/workflows/ci.yml` 中的 Ubuntu Runner 执行真实 `docker build` 验证。
 
 ---

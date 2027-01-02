@@ -16,7 +16,7 @@
 | 前端 | `vue-tsc` 类型检查 + `vite build` 通过；headless Chrome 六页冒烟 0 错误 | `npm run build`、`node scripts/smoke_browser.mjs` |
 | CI | 3 个 job（后端测试+迁移+压测冒烟 / 前端类型检查+构建 / 镜像构建）全绿 | GitHub Actions，`045b269` 及之前三连绿 |
 | 压测 | `docs/BENCHMARK.md` 可复现，含修复前后三实现对照 | `benchmark_concurrency.py` |
-| 线上 | `https://47-238-245-188.sslip.io`，容器 healthy，HTTPS 200 | `/api/v1/health` → `{"status":"ok","database":"ok"}` |
+| 线上 | `https://<ECS_IP_DASHED>.sslip.io`（真实地址见本地私有运维档案），容器 healthy，HTTPS 200 | `/api/v1/health` → `{"status":"ok","database":"ok"}` |
 | 数据 | 种子 163,938 行（garments 1,200 / orders 10,000 / events 120,228） | 容器内 `/data/zhiji.db` |
 | 备份 | 每日 03:30 自动备份 + 7 天保留，已实测产出 20 MB dump | `/var/backups/zhiji/` |
 
@@ -203,8 +203,8 @@ docker compose up -d --build       # http://127.0.0.1:8000
 
 ## 9. 服务器怎么运维
 
-- 站点：**https://47-238-245-188.sslip.io**（HTTP 301 → HTTPS）
-- 登录：`ssh -i %USERPROFILE%\.ssh\zhiji_ecs root@47.238.245.188`（仅密钥）
+- 站点：**https://<ECS_IP_DASHED>.sslip.io**（HTTP 301 → HTTPS）
+- 登录：`ssh -i ~/.ssh/<SSH_KEY> deploy@<ECS_PUBLIC_IP>`（仅密钥）
 - 目录：`/opt/zhiji`（git clone，当前 `045b269`）；数据卷 `zhiji_zhiji-data:/data`
 - 常驻：Docker Compose `app`（uvicorn ×2 worker）+ `redis`；宿主 nginx 反代 80/443 → 127.0.0.1:8000
 - 定时：`/etc/cron.d/zhiji`（03:30 备份 / 每 5 分钟拨测 / 周日清日志）
@@ -212,7 +212,7 @@ docker compose up -d --build       # http://127.0.0.1:8000
 
 完整 runbook 见 [docs/DEPLOY-ALIYUN.md](docs/DEPLOY-ALIYUN.md)（含安全组、证书、故障排查）。
 
-> 服务器上的**真实凭据**（`.env`）与本机运维包不在仓库里，位置：本机 `C:\Users\yrj\zhiji-ops\`（含 `OPS-README.md`、`zhiji.env`、`nginx-zhiji.conf`、`cron-zhiji`、`verify-server.sh`）。轮换与恢复流程写在该目录的 README 中。
+> 服务器上的**真实凭据**（`.env`）与本机运维包不在仓库里，位置：本机仓库外的独立私有运维目录 `<LOCAL_OPS_DIR>/`（不在 Git 跟踪范围内，含环境密钥、Nginx 配置与巡检脚本）。
 
 ---
 

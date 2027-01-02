@@ -32,6 +32,16 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_write_per_min: int = Field(default=30, ge=1)
     rate_limit_llm_per_min: int = Field(default=10, ge=1)
+    trust_proxy_headers: bool = False
+    trusted_proxy_cidrs: list[str] = Field(
+        default_factory=lambda: [
+            "127.0.0.1/32",
+            "::1/128",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+        ]
+    )
     seed_data_dir: Path = Path("zhiji-data-v1/generated_data")
     cors_origins: list[str] = Field(
         default_factory=lambda: [

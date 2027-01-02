@@ -140,13 +140,14 @@ sudo certbot --nginx -d zhiji.example.com --redirect -m you@example.com --agree-
 sudo certbot renew --dry-run
 ```
 
-**为什么 compose 默认只绑 127.0.0.1**：`docker-compose.yml` 的端口是 `${ZHIJI_PUBLIC_PORT:-8000}:8000`，直接 `8000:8000` 会把容器端口暴露到公网、绕过 Nginx 和 HTTPS。把 `.env` 改成：
+**为什么 compose 默认只绑 127.0.0.1 并开启信任代理头**：`docker-compose.yml` 的端口是 `${ZHIJI_PUBLIC_PORT:-8000}:8000`，直接 `8000:8000` 会把容器端口暴露到公网、绕过 Nginx 和 HTTPS。同时后端限流默认不采信 `X-Forwarded-For`（防止直连端口伪造 IP）。套 Nginx 反代时把 `.env` 改成：
 
 ```dotenv
 ZHIJI_PUBLIC_PORT=127.0.0.1:8000
+ZHIJI_TRUST_PROXY_HEADERS=true
 ```
 
-再 `docker compose up -d` 重建端口映射。这样只有本机 Nginx 能访问应用。
+再 `docker compose up -d` 重建容器。这样只有本机 Nginx 能访问应用，且后端限流器会读取 Nginx 覆盖写入的真实访客 IP（`proxy_set_header X-Forwarded-For $remote_addr;`）。
 
 ### 5.3 不想装 Nginx 的替代方案（uvicorn 直连 TLS）
 
@@ -247,6 +248,6 @@ docker compose ps                 # 再次确认 healthy
 | 扫码提示摄像头不可用 | 必须 HTTPS；Safari 需 16+；别用微信内置浏览器 |
 | 看板全 0 | 种子数据只灌到 2026-06-30，看板按「最新业务日」锚定；`docker compose exec app python -c "import sqlite3;print(sqlite3.connect('/data/zhiji.db').execute('select max(rental_time) from rental_orders').fetchone())"` |
 | 内存吃满被 OOM | 确认 `ZHIJI_WORKERS=1`、`mem_limit: 512m` 生效；`docker stats` 看实际占用 |
-| 忘管理员口令 | 用 `.env` 里的 `ZHIJI_ADMIN_RESET_TOKEN` 调 `POST /api/v1/auth/admin/reset-password` |
+| 演示数据被改乱需立即恢复 | 携带请求头 `X-Admin-Token: <ZHIJI_ADMIN_RESET_TOKEN>` 调用 `POST /api/v1/admin/sandbox-reset` 一键重置回基准数据（演示站无密码体系，staff/manager 直接在顶栏切换） |
 | 日志刷 `数据库未就绪（第 N 次）：OperationalError` | 命名卷 `/data` 属主是 root，容器里跑的是 uid 10001 的 appuser，写不了 SQLite。镜像已 `chown /data`；若用的是旧镜像建的卷，执行 `docker run --rm -v zhiji_zhiji-data:/data alpine:3 chown -R 10001:10001 /data` 后 `docker compose restart app` |
 | 启动报 `error parsing value for field "cors_origins"` | `.env` 里 `ZHIJI_CORS_ORIGINS` 少了双引号或不是合法 JSON，写成 `ZHIJI_CORS_ORIGINS=["http://<公网IP>"]`；同域反代其实可以不设，留空走 compose 默认值 |

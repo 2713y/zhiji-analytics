@@ -29,7 +29,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 扫码流转 | 前端 html5-qrcode 扫服装二维码（摄像头 / 上传图片 / 手动输入三通道），`POST /api/v1/scan-events` 幂等落库，库存事件与服装状态在一个事务内更新 |
+| 扫码流转 | 前端 html5-qrcode 扫服装二维码（摄像头 / 上传图片 / 一键演示样本 / 手动输入四通道），`POST /api/v1/scan-events` 幂等落库，库存事件与服装状态在一个事务内更新 |
 | 订单与库存 | 订单项、可用库存、状态机迁移（`PENDING → STOCK_IN → RENTED → RETURNED …`），非法迁移返回 409 |
 | 经营看板 | 汇总、趋势、品类排行、30 天地形、利用率；进程内 L1 + 版本化 L2（Redis 可选）双层缓存 |
 | LLM 助手 | 自然语言问数，走沙盒只读库；支持云端 OpenAI 兼容端点 / 本地 Ollama / 纯规则兜底，带每日配额熔断 |
@@ -187,13 +187,13 @@ CI 统一注入 `NO_PROXY=127.0.0.1,localhost`，避免本地回环请求被宿�
 | `ZHIJI_JWT_SECRET` / `ZHIJI_JWT_EXPIRE_MINUTES` | 必填 / 480 | JWT 签名与有效期 |
 | `ZHIJI_AUTH_ENFORCE_WRITES` | `true` | 写请求是否强制鉴权 |
 | `ZHIJI_ADMIN_RESET_TOKEN` | 空 | `X-Admin-Token` 头所需的管理员令牌 |
-| `ZHIJI_SANDBOX_AUTO_RESET_HOURS` | 6 | LLM 沙盒定期重置间隔，0 关闭 |
+| `ZHIJI_SANDBOX_AUTO_RESET_HOURS` | 0（Compose 为 6） | 演示沙盒定期重置回基准种子数据的间隔（小时），0 关闭 |
 | `ZHIJI_RATE_LIMIT_WRITE_PER_MIN` / `_LLM_PER_MIN` | 30 / 10 | 写请求与 LLM 的滑动窗口限流 |
+| `ZHIJI_TRUST_PROXY_HEADERS` | `false` | 仅在可信反代（如 Nginx）后设为 `true`，防止直连伪造 `X-Forwarded-For` 绕过限流 |
 | `ZHIJI_LLM_BASE_URL` / `_API_KEY` / `_MODEL` | 空 | OpenAI 兼容端点；留空回退 Ollama → 规则引擎 |
 | `ZHIJI_LLM_DAILY_QUOTA` | 300 | LLM 每日调用配额 |
 | `ZHIJI_CACHE_TTL_SECONDS` | 600 | L2 缓存 TTL |
 | `ZHIJI_ENABLE_DOCS` | `false` | 公网默认关闭 `/docs`、`/redoc`、`/openapi.json` |
-| `ZHIJI_SANDBOX_AUTO_RESET_HOURS` | 6 | 演示环境定期把沙盒重置回种子，正式使用设 0 |
 | `ZHIJI_PUBLIC_PORT` | 8000 | 宿主机端口；套 Nginx 时写 `127.0.0.1:8000` |
 | `ZHIJI_FRONTEND_DIST` | 空 | 填入 `frontend/dist` 即由后端托管前端 |
 | `ZHIJI_WORKERS` / `ZHIJI_LIMIT_CONCURRENCY` | 1 / 64 | 容器内 uvicorn worker 数与并发上限 |
@@ -206,7 +206,7 @@ CI 统一注入 `NO_PROXY=127.0.0.1,localhost`，避免本地回环请求被宿�
 - **不要修改 `backend/app/importers/csv_import.py`**：它是与 16.4 万行冻结数据集绑定的契约，导入结果被压测与 CI 复用。
 - **保持既有单测通过**：改动业务逻辑前后都跑 `uv run pytest -q`；新增能力请补用例而不是放宽断言。
 - **代理环境**：所有本地回环调用（前端代理、健康检查、CI 冒烟）必须守住 `NO_PROXY=127.0.0.1,localhost`，否则会被系统代理拦成 502。
-- **SQLite 并发**：`backend/app/core/database.py` 把 SQLite 的写事务改为 `BEGIN IMMEDIATE`，并让业务事务在开头就拿 `system_meta.data_version` 行锁——两层缺一不可（SQLite 会静默忽略 `SELECT ... FOR UPDATE`）。改锁顺序前请先跑 `docs/BENCHMARK.md` 里的热点行场景。
+- **SQLite 与行锁并发**：`backend/app/core/database.py` 把 SQLite 的写事务改为 `BEGIN IMMEDIATE`，业务写路径统一在事务开头先锁目标业务行（`Garment` / `RentalOrder`）、校验通过并写入后再于事务末尾递增 `system_meta.data_version`——MySQL 靠前置业务行锁防并发越权，SQLite 靠 `BEGIN IMMEDIATE` 串行化写事务（SQLite 会静默忽略 `SELECT ... FOR UPDATE`），两层缺一不可。改锁顺序前请先跑 `docs/BENCHMARK.md` 里的热点行场景。
 
 ## 致谢
 

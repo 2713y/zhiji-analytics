@@ -16,7 +16,7 @@ from backend.app.core.auth import (
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.errors import BusinessError
 from backend.app.core.llm import DailyLLMQuota
-from backend.app.core.ratelimit import reset_limiters, write_rate_limit
+from backend.app.core.ratelimit import client_identity, reset_limiters, write_rate_limit
 
 
 def _settings(**overrides: object) -> Settings:
@@ -27,10 +27,17 @@ def _settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **{**base, **overrides})  # type: ignore[arg-type]
 
 
-def _request(ip: str = "10.0.0.8", token: str | None = None) -> Request:
+def _request(
+    ip: str = "10.0.0.8",
+    token: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Request:
     headers: list[tuple[bytes, bytes]] = []
     if token is not None:
         headers.append((b"authorization", f"Bearer {token}".encode()))
+    if extra_headers is not None:
+        for key, value in extra_headers.items():
+            headers.append((key.lower().encode("ascii"), value.encode("ascii")))
     return Request(
         {
             "type": "http",
@@ -202,6 +209,84 @@ def test_sliding_window_raises_rate_limited(monkeypatch: pytest.MonkeyPatch) -> 
     finally:
         get_settings.cache_clear()
         reset_limiters()
+
+
+def test_spoofed_x_forwarded_for_cannot_bypass_rate_limit_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZHIJI_RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("ZHIJI_RATE_LIMIT_WRITE_PER_MIN", "2")
+    monkeypatch.delenv("ZHIJI_TRUST_PROXY_HEADERS", raising=False)
+    get_settings.cache_clear()
+    reset_limiters()
+    try:
+        write_rate_limit(
+            _request("203.0.113.7", extra_headers={"X-Forwarded-For": "198.51.100.1"})
+        )
+        write_rate_limit(
+            _request("203.0.113.7", extra_headers={"X-Forwarded-For": "198.51.100.2"})
+        )
+        with pytest.raises(BusinessError) as excinfo:
+            write_rate_limit(
+                _request("203.0.113.7", extra_headers={"X-Forwarded-For": "198.51.100.3"})
+            )
+        assert excinfo.value.status_code == 429
+        assert excinfo.value.code == "RATE_LIMITED"
+    finally:
+        get_settings.cache_clear()
+        reset_limiters()
+
+
+def test_trusted_proxy_headers_only_honored_from_trusted_peer_cidrs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ZHIJI_TRUST_PROXY_HEADERS", "true")
+    get_settings.cache_clear()
+    try:
+        # 公网直连来源伪造 X-Forwarded-For 时必须忽略转发头，仍按直连来源计数
+        assert (
+            client_identity(
+                _request(
+                    "203.0.113.9",
+                    extra_headers={"X-Forwarded-For": "198.51.100.50"},
+                )
+            )
+            == "203.0.113.9"
+        )
+        # 本机反代（127.0.0.1）转发的客户端 IP 予以采信
+        assert (
+            client_identity(
+                _request(
+                    "127.0.0.1",
+                    extra_headers={"X-Forwarded-For": "198.51.100.50, 127.0.0.1"},
+                )
+            )
+            == "198.51.100.50"
+        )
+        # Docker 网桥反代（172.18.0.1）转发的 IPv6 地址会规范化
+        assert (
+            client_identity(
+                _request(
+                    "172.18.0.1",
+                    extra_headers={
+                        "X-Forwarded-For": "2001:0db8:0000:0000:0000:0000:0000:0001"
+                    },
+                )
+            )
+            == "2001:db8::1"
+        )
+        # 非法格式转发头回落到可信代理直连地址，避免脏字符污染限流键
+        assert (
+            client_identity(
+                _request(
+                    "127.0.0.1",
+                    extra_headers={"X-Forwarded-For": "not-an-ip"},
+                )
+            )
+            == "127.0.0.1"
+        )
+    finally:
+        get_settings.cache_clear()
 
 
 def test_rate_limited_response_uses_standard_envelope(
