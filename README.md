@@ -1,4 +1,4 @@
-﻿# 织机 · 演出服装租赁数据分析平台
+# 织机 · 演出服装租赁数据分析平台
 
 面向演出服装租赁门店的一体化后台：**扫码入库/出库**、订单与库存联动、经营看板、以及带沙盒隔离的 LLM 数据助手。
 后端 FastAPI + SQLAlchemy 2.0，前端 Vue 3 + Element Plus + ECharts；生产形态是单容器（前后端同源）+ Redis 缓存/限流，为 2G/4G 国内学生机设计。
@@ -63,6 +63,7 @@ docs/BENCHMARK.md
 docs/DEPLOY-ALIYUN.md  # 阿里云香港部署手册（免备案 + HTTPS + 备份 + 监控）
 docs/SECURITY-AUDIT.md # 依赖安全审计报告（OSV 真扫，含残余风险判断）
 deploy-cn.sh    # 国内低配服务器三分钟上线脚本
+HANDOFF-DELIVERY.md  # 交接文档：交付内容、关键决策、运维手册、已知限制
 ```
 
 ## 实测数据（节选）
